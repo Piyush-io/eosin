@@ -286,6 +286,10 @@ input[type="range"]:focus-visible::-moz-range-thumb { background: var(--accent);
 .platforms-piece { grid-template-columns: 5fr 7fr; align-items: start; }
 .built { display: grid; gap: 1.25rem; padding-block-start: .5rem; }
 .copy .later { margin: 0; font: 400 .6875rem/1.6 var(--mono); letter-spacing: .02em; color: var(--faint); }
+.install { display: grid; gap: .75rem; margin-block-start: 1.5rem; }
+.install h3 { margin: 0; font: 400 .6875rem/1.6 var(--mono); letter-spacing: .04em; color: var(--faint); }
+.install ol { margin: 0; padding-inline-start: 1.25rem; display: grid; gap: .5rem; color: var(--muted); font-size: .875rem; }
+.install a { color: inherit; text-underline-offset: 3px; }
 .built h3 { margin: 0; font: 400 .6875rem/1.6 var(--mono); letter-spacing: .04em; color: var(--faint); }
 .stack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; }
 .stack b { display: block; font-weight: 400; font-size: .9375rem; }

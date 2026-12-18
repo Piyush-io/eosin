@@ -10,9 +10,12 @@ It is a research build. It is not a medical device and is not for diagnosis.
 
 ## Install (macOS)
 
-Download `Eosin-0.1.0.dmg` from [Releases](https://github.com/Piyush-io/eosin/releases) and
-drag Eosin to Applications. The build is not notarized yet: the first time, right-click
-Eosin and choose Open.
+1. Download the DMG from [Releases](https://github.com/Piyush-io/eosin/releases/latest) and
+   drag Eosin to Applications.
+2. Open Eosin. The first time, macOS blocks it, because the app is not notarized yet.
+3. Open System Settings, then Privacy & Security, and click **Open Anyway**.
+
+Needs Apple silicon and macOS 13 or later.
 
 Windows and Linux: coming soon. The code builds for both (see [docs/platforms.md](docs/platforms.md)).
 
@@ -28,11 +31,17 @@ scripts/package-mac.sh      # builds dist/Eosin-<version>.dmg with OpenSlide ins
 ## Agents
 
 The `eosin` command drives a running viewer: open slides, zoom, pan, switch, compare,
-measure, screenshot. It also runs an MCP server:
+measure, screenshot. It also runs an MCP server. It ships inside the app; put it on your
+PATH once (any folder on your PATH works in place of `~/.local/bin`):
 
 ```sh
+mkdir -p ~/.local/bin
+ln -sf /Applications/Eosin.app/Contents/MacOS/eosin ~/.local/bin/eosin
 claude mcp add eosin -- eosin mcp
 ```
+
+Other MCP clients: `{ "mcpServers": { "eosin": { "command": "eosin", "args": ["mcp"] } } }`.
+Without the link, use the full path `/Applications/Eosin.app/Contents/MacOS/eosin` as the command.
 
 Screenshots for an agent are allowed by the reader once per session.
 

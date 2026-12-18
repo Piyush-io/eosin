@@ -428,6 +428,8 @@
   {
     const box = $("[data-term]"), code = $("code", box);
     const lines = [
+      ["c", "# Once: put the eosin command on your PATH"],
+      ["$", "ln -sf /Applications/Eosin.app/Contents/MacOS/eosin ~/.local/bin/eosin"],
       ["c", "# Once: give your agent Eosin's tools"],
       ["$", "claude mcp add eosin -- eosin mcp"],
       ["c", "# If Eosin is closed, the agent starts it (launch_viewer)"],
