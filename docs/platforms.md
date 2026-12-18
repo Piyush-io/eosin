@@ -17,6 +17,7 @@ bundled (see Open work).
 | Saved work | `~/Library/Application Support/Eosin` | `%APPDATA%\Eosin` | `$XDG_DATA_HOME/Eosin` |
 | App icon | `assets/icon.icns` | `assets/icon.png` | `assets/icon.svg` |
 | Hex (voice) | PATH, then where Hex links itself | PATH (`hex.exe`) | PATH |
+| Updates | yes, from GitHub Releases (`apps/desktop/src/update.rs`) | not yet | not yet |
 
 Folder logic is in `crates/places`, the channel in `crates/control/src/channel.rs`. Folders
 from before the rename (`wsi-viewer`) move to `Eosin` the first time the app or `eosin` runs.

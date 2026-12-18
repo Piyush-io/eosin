@@ -19,6 +19,21 @@ Needs Apple silicon and macOS 13 or later.
 
 Windows and Linux: coming soon. The code builds for both (see [docs/platforms.md](docs/platforms.md)).
 
+## Updates
+
+Eosin updates itself on macOS.
+
+- It looks for a new release 10 seconds after it opens, then every 4 hours.
+  **Eosin > Check for Updates…** looks now.
+- It downloads the new version in the background. It installs it only if the release
+  signature and the file checksum are correct.
+- When the update is ready, **Restart to update** shows at the right of the top bar.
+  If you quit Eosin instead, the update installs as it closes.
+- The check is a plain download from GitHub Releases. Eosin sends nothing else.
+  GitHub sees only what it sees for any download.
+- To turn updates off, start Eosin with `WSI_NO_UPDATE=1`.
+- A copy built with `scripts/install-mac.sh` does not update itself. Only the release DMG does.
+
 ## Build from source
 
 Needs Rust 1.99.1 (`rust-toolchain.toml`) and OpenSlide 4 (`brew install openslide`).
@@ -26,7 +41,12 @@ Needs Rust 1.99.1 (`rust-toolchain.toml`) and OpenSlide 4 (`brew install opensli
 ```sh
 scripts/install-mac.sh      # builds, installs ~/Applications/Eosin.app and ~/.local/bin/eosin
 scripts/package-mac.sh      # builds dist/Eosin-<version>.dmg with OpenSlide inside
+scripts/release-mac.sh      # the DMG, the update payload and the signed latest.json
 ```
+
+`release-mac.sh` signs `latest.json` with the key in `~/.config/eosin/update-signing.key`.
+Never commit or share that key. At the end it prints the `gh release upload` command for
+the release `v<version>`. That release must be the latest one on GitHub.
 
 ## Agents
 

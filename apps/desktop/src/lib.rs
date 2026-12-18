@@ -22,6 +22,7 @@ pub mod pane;
 pub mod scenes;
 pub mod services;
 pub mod theme;
+pub mod update;
 pub mod view;
 pub mod voice;
 
@@ -29,6 +30,8 @@ use rune::AppSpec;
 use std::time::Duration;
 
 pub const NAME: &str = wsi_places::APP;
+/// The bundle's identifier (`Cargo.toml`'s bundle metadata and the packaging scripts say the same).
+pub const BUNDLE_ID: &str = "io.github.piyush-io.eosin";
 pub const WINDOW: (f32, f32) = (1440.0, 900.0);
 
 /// A headless `--settle` capture waits this long at most for tiles, thumbnails and builds.
@@ -49,7 +52,15 @@ pub fn run() {
         .on_key_capture(keys::dispatch)
         .on_key_up_capture(keys::release)
         .on_focus(app::window_focus)
-        .on_quit(app::quit);
+        .on_quit(app::quit)
+        .menu_item(rune::MenuItem::new("Check for Updates…", app::check_for_updates).id("check-for-updates"));
+    // After the first frame: a waiting update supervisor hears the new version is up, and the
+    // updater starts (its first check waits a while longer).
+    let handle = a.handle();
+    let a = a.on_ready(move |_: &rune::WindowHandle| {
+        update::first_frame();
+        handle.update(|s: &mut app::App, _: &mut rune::Tx| s.updater.start());
+    });
     // `WSI_GPU=0`: Rune's CPU painter draws the same tile elements, for machines without a
     // usable GPU and for comparing.
     let a = if gpu { a } else { a.cpu_first(rune::CpuFirst::Only) };

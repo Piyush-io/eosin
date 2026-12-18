@@ -644,6 +644,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
 
 [[package]]
+name = "rune-base64"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
+
+[[package]]
 name = "rune-brotli"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
@@ -832,6 +837,11 @@ dependencies = [
  "rune-x11",
  "web-sys",
 ]
+
+[[package]]
+name = "rune-http"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
 
 [[package]]
 name = "rune-image"
@@ -1053,6 +1063,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-sha"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
+
+[[package]]
 name = "rune-shape"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
@@ -1222,6 +1237,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
+dependencies = [
+ "libc",
+ "rune-base64",
+ "rune-core",
+ "rune-http",
+ "rune-json",
+ "rune-objc",
+ "rune-sha",
+ "rune-win32",
+ "rune-zstd",
+]
+
+[[package]]
 name = "rune-vector"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
@@ -1303,6 +1334,11 @@ source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rune-zstd"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=ff77b9dea5b4924f1b82a75c472d06fb18093dcf#ff77b9dea5b4924f1b82a75c472d06fb18093dcf"
 
 [[package]]
 name = "rustc-hash"
@@ -1572,6 +1608,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-theme-opencode",
+ "rune-update",
  "serde",
  "serde_json",
  "wsi-capture",

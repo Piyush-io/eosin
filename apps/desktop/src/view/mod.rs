@@ -13,7 +13,7 @@ use crate::app::{App, Front};
 use crate::theme::{self, FRAME_RADIUS, INSET, LIGHTS_W, STRIP, TITLEBAR_H, TITLEBAR_TOP_PAD};
 use rune::{Cx, El, Tx, col, el, row, text};
 use rune_kit::shell::{TabItem, TabOrientation, TabStrip, WindowTitlebar};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Toast, ToastRegion};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Toast, ToastRegion};
 use rune_theme_opencode::icons as ic;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -116,16 +116,45 @@ fn titlebar(s: &App, k: &Kit, insets: rune::ChromeInsets) -> El {
         })
         .build(k);
     let leading_pad = if insets.leading > 0.0 { (LIGHTS_W - insets.leading).max(0.0) + 6.0 } else { 8.0 };
-    WindowTitlebar::from_insets(insets)
+    let bar = WindowTitlebar::from_insets(insets)
         .key("titlebar")
         .height(TITLEBAR_H)
         .top_padding(if cfg!(target_os = "macos") { TITLEBAR_TOP_PAD } else { 0.0 })
         .leading_padding(leading_pad)
         .fill(c.bg_deep)
-        .tabs(strip)
-        .build(k)
+        .tabs(strip);
+    let bar = match update_button(s, k) {
+        Some(b) => bar.trailing(b),
+        None => bar,
+    };
+    bar.build(k)
         .role("navigation")
         .label("Tabs")
+}
+
+/// A newer release staged: one quiet button at the titlebar's end. Nothing shows while it
+/// checks or downloads.
+fn update_button(s: &App, k: &Kit) -> Option<El> {
+    use crate::update::Status;
+    let (label, help) = match s.updater.status() {
+        Status::Ready(v) => ("Restart to update", format!("Eosin {v} is ready. Eosin restarts to use it.")),
+        Status::Download(v) => ("Download update", format!("Eosin {v} is out. This copy can't replace itself: its download page opens.")),
+        Status::Installing(v) => ("Restarting…", format!("Installing Eosin {v}")),
+        _ => return None,
+    };
+    let busy = matches!(s.updater.status(), Status::Installing(_));
+    let b = Button::new(label)
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Small)
+        .help(help)
+        .disabled(busy)
+        .on_press(|s: &mut App, tx: &mut Tx| {
+            s.updater.install();
+            tx.instant();
+        })
+        .build(k)
+        .key("update");
+    Some(b)
 }
 
 /// A viewer tab's title: its slide, or its slides compared.

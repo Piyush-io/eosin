@@ -196,6 +196,8 @@ pub struct App {
     /// Push-to-talk through Hex.
     pub voice: crate::voice::Voice,
     pub copilot: crate::copilot::Copilot,
+    /// New releases: checked, downloaded and installed on restart (`update`).
+    pub updater: crate::update::Updater,
     /// The observation being typed in the Findings panel.
     pub note_draft: rune::TextEdit,
     /// Where an observation being dictated was begun: it is anchored there, not where the
@@ -253,6 +255,7 @@ impl App {
             layer: crate::layer::Layer::from_env(),
             voice: crate::voice::Voice::default(),
             copilot: crate::copilot::Copilot::from_env(),
+            updater: crate::update::Updater::default(),
             note_draft: rune::TextEdit::default(),
             dictated_at: None,
             control: crate::services::Inbox::new(),
@@ -1134,6 +1137,7 @@ pub fn setup(s: &mut App, waker: rune::Waker) {
     s.services.set_waker(waker.clone());
     s.voice.heard.set_waker(waker.clone());
     s.copilot.set_waker(waker.clone());
+    s.updater.set_waker(waker.clone());
     s.control.set_waker(waker);
     crate::control::start(s.control.clone());
 }
@@ -1154,6 +1158,14 @@ pub fn window_focus(s: &mut App, focused: bool, tx: &mut Tx) {
     tx.instant();
 }
 
+/// "Check for Updates…" in the app menu.
+pub fn check_for_updates(s: &mut App, tx: &mut Tx) {
+    if let Some(msg) = s.updater.check_now() {
+        s.notify(msg);
+    }
+    tx.instant();
+}
+
 /// The reader answered an agent's ask to capture the screen: the waiting captures run now, or
 /// are told no. The answer holds for the session.
 pub fn decide_captures(s: &mut App, allow: bool, tx: &mut Tx) {
@@ -1168,6 +1180,7 @@ pub fn decide_captures(s: &mut App, allow: bool, tx: &mut Tx) {
 /// ends now and the reading log is written in full.
 pub fn quit(s: &mut App, _tx: &mut Tx) {
     s.voice.cancel();
+    s.updater.quitting();
     if let Err(e) = s.layer.end() {
         eprintln!("eosin: couldn't save the reading log: {e}");
     }
@@ -1215,6 +1228,12 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         _ => {}
     }
     rebuild |= poll_layer(s, now, tx);
+    let (changed, said) = s.updater.poll(tx);
+    rebuild |= changed;
+    if let Some(msg) = said {
+        s.notify(msg);
+        rebuild = true;
+    }
     crate::control::answer_waits(s, now);
     if rebuild {
         tx.instant();

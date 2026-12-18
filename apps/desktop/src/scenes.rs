@@ -32,7 +32,14 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("observations", |s| scene(s, observations)),
     ("ask", |s| scene(s, ask)),
     ("debug", |s| scene(s, debug)),
+    ("update", |s| scene(s, update)),
 ];
+
+/// A newer release staged: the titlebar's "Restart to update", over a fitted slide.
+fn update(s: &mut App) {
+    fit(s);
+    s.updater.show(crate::update::Status::Ready("0.1.1".into()));
+}
 
 /// Runs a scene on stores of its own, in a temporary folder.
 fn scene(s: &mut App, f: fn(&mut App)) {

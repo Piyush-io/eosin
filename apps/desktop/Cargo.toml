@@ -44,6 +44,13 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ff77b9dea5b4924f1
 # The tokens and icons OpenCode (Rune) uses, as darkline does.
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "ff77b9dea5b4924f1b82a75c472d06fb18093dcf" }
 
+# Updates (macOS for now, the one platform with a release): Rune's self-updater checks the
+# GitHub releases' signed manifest, stages the new bundle and swaps it in on restart or quit.
+[target.'cfg(target_os = "macos")'.dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "ff77b9dea5b4924f1b82a75c472d06fb18093dcf", default-features = false, features = [
+    "runtime", "in-app", "net", "tar-zst", "ed25519",
+] }
+
 # Windows draws through DX12 and Linux through Vulkan without a feature; these add what Linux
 # needs beyond that: X11 windows next to Wayland ones, D-Bus for the folder picker portal and the
 # system theme, and a window frame and title on Wayland compositors that draw none.

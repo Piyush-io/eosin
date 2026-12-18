@@ -661,5 +661,6 @@ pub fn state(s: &App) -> Value {
         },
         "ask": { "waiting": s.copilot.pending().map(|q| json!({ "id": q.id, "question": q.text })) },
         "voice": { "hex": s.voice.available(), "state": format!("{:?}", s.voice.state) },
+        "update": s.updater.describe(),
     })
 }
