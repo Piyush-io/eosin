@@ -1,0 +1,5 @@
+# Rune's own pin (its rust-toolchain.toml at the rev in apps/desktop/Cargo.toml), as darkline
+# pins it: a Rune bump that moves its toolchain moves this line too.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

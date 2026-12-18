@@ -1,0 +1,11 @@
+[package]
+name = "wsi-capture"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The observation layer's capture: a read's viewing log, its steps (Pathology-CoT) and the why-here prompt."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

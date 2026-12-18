@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eosin</title>
+<meta name="description" content="Eosin is a native whole-slide image viewer for macOS. Open a folder of cases. Compare stains side by side. Slides stay on your machine.">
+<meta property="og:title" content="Eosin">
+<meta property="og:description" content="A native whole-slide image viewer for macOS. Slides stay on your machine.">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" href="fonts/GeistSerifVF.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/geist.css">
+<link rel="stylesheet" href="style.css">
+<script>
+  try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
+</head>
+<body>
+<canvas class="field" data-field aria-hidden="true"></canvas>
+
+<header class="bar">
+  <a class="brand" href="#top" rel="home">
+    <img class="app-icon" src="assets/logo.svg" alt="" width="22" height="22">
+    <span>Eosin</span>
+  </a>
+  <nav class="links" aria-label="Sections">
+    <a href="#library">Library</a>
+    <a href="#pyramid">Pyramid</a>
+    <a href="#compare">Compare</a>
+    <a href="#agents">Agents</a>
+    <a href="https://github.com/Piyush-io/eosin">GitHub</a>
+  </nav>
+  <button class="theme" type="button" aria-label="Switch light or dark">
+    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M10 2.75a7.25 7.25 0 0 1 0 14.5z" fill="currentColor"/></svg>
+  </button>
+</header>
+
+<main id="top">
+
+<!-- 1. Opening -->
+<section class="opening" data-field-loud>
+  <div class="intro">
+    <h1 class="title focus" data-field-quiet>A native viewer for whole&#8209;slide images.</h1>
+    <p class="lede focus" data-field-quiet>Open a folder of cases. Compare stains side by side. Slides stay on your machine.</p>
+    <div class="actions focus" data-field-quiet>
+      <a class="btn" href="#library">Take the tour</a>
+      <a class="btn quiet" href="https://github.com/Piyush-io/eosin">View on GitHub</a>
+    </div>
+    <p class="platforms focus" data-field-quiet>Available for macOS</p>
+  </div>
+
+  <figure class="shot reveal" id="hero" data-shot>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/shots/viewer-dark.webp">
+      <img src="assets/shots/viewer-light.webp" width="1400" height="875" alt="Eosin with a public OpenSlide test slide open." fetchpriority="high" decoding="async">
+    </picture>
+    <canvas class="loupe" data-loupe aria-hidden="true"></canvas>
+  </figure>
+</section>
+
+<!-- 2. Library -->
+<section class="piece library" id="library">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Point it at a folder.</h2>
+    <p>Each subfolder is a case. Each file is a slide. Arrow keys move between them.</p>
+  </div>
+  <div class="window shelf reveal" data-library>
+    <div class="chrome">
+      <span class="label is-on">Library</span>
+      <span class="label readout keycap" data-pressed aria-hidden="true">↓</span>
+    </div>
+    <ol class="cases" aria-label="Sample library"></ol>
+  </div>
+</section>
+
+<!-- 3. Pyramid -->
+<section class="piece pyramid" id="pyramid">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Big files open before they finish loading.</h2>
+    <ul class="facts">
+      <li>Reads what OpenSlide 4 reads: SVS, NDPI, MRXS, SCN, BIF, DICOM and tiled TIFF.</li>
+      <li>A coarse view shows first. Finer tiles load in after it.</li>
+      <li>Missing coarse levels go to a background cache. Fine detail always comes from the file.</li>
+    </ul>
+  </div>
+  <figure class="iso reveal" data-field-quiet data-pyramid aria-label="A slide pyramid drawn as stacked layers. The coarse level shows first. Each finer level loads tile by tile.">
+    <svg class="iso-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <canvas class="layer" data-level="3"></canvas>
+    <canvas class="layer" data-level="2"></canvas>
+    <canvas class="layer" data-level="1"></canvas>
+    <canvas class="layer" data-level="0"></canvas>
+    <figcaption class="iso-labels">
+      <span>Level 3<small>Shows first</small></span>
+      <span>Level 2</span>
+      <span>Level 1</span>
+      <span>Level 0<small>From the file</small></span>
+    </figcaption>
+    <span class="label readout" data-readout>Level 3</span>
+  </figure>
+</section>
+
+<!-- 4. Display -->
+<section class="piece display" id="display">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Tune the stain, not the file.</h2>
+    <p>Settings apply to each case and to exports. The scan does not change.</p>
+  </div>
+  <figure class="window plain tune reveal">
+    <canvas data-tune aria-label="Drawn H&amp;E tissue with the display settings applied."></canvas>
+  </figure>
+  <form class="sliders reveal" data-field-quiet data-sliders>
+    <label><span>Brightness</span><input type="range" name="brightness" min="-0.5" max="0.5" step="0.01" value="0"><output>0.00</output></label>
+    <label><span>Contrast</span><input type="range" name="contrast" min="0.5" max="2" step="0.01" value="1"><output>1.00</output></label>
+    <label><span>Gamma</span><input type="range" name="gamma" min="0.4" max="2.5" step="0.01" value="1"><output>1.00</output></label>
+    <label><span>Saturation</span><input type="range" name="saturation" min="0" max="2" step="0.01" value="1"><output>1.00</output></label>
+    <button type="reset" class="btn quiet">Reset</button>
+  </form>
+</section>
+
+<!-- 5. Compare -->
+<section class="piece compare" id="compare">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Compare up to four slides.</h2>
+    <p>Drag one pane and the others follow. Press L to unlink them.</p>
+    <button class="btn toggle" type="button" data-link aria-pressed="true"><span class="keycap">L</span> <span data-link-label>Linked</span></button>
+  </div>
+  <div class="window grid reveal" data-compare>
+    <div class="pane"><canvas data-stain="he"></canvas><span class="stain">H&amp;E</span></div>
+    <div class="pane"><canvas data-stain="ki67"></canvas><span class="stain">Ki-67</span></div>
+    <div class="pane"><canvas data-stain="ck7"></canvas><span class="stain">CK7</span></div>
+    <div class="pane"><canvas data-stain="brg1"></canvas><span class="stain">BRG1</span></div>
+  </div>
+</section>
+
+<!-- 6. Measure -->
+<section class="piece measure" id="measure">
+  <h2 class="heading big focus" data-field-quiet>Distances in microns.</h2>
+  <div class="measure-body">
+    <figure class="window plain ruler-window reveal">
+      <canvas data-measure aria-label="Drawn H&amp;E tissue with a ruler across a gland."></canvas>
+      <svg class="ruler" viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true">
+        <line class="ruler-line" x1="150" y1="168" x2="450" y2="132" pathLength="1"/>
+        <circle cx="150" cy="168" r="4"/><circle class="ruler-end" cx="450" cy="132" r="4"/>
+      </svg>
+      <span class="microns" data-microns>0.0 µm</span>
+    </figure>
+    <p class="reveal" data-field-quiet>The length comes from the pixel size in the file. If the file has none, Eosin tells you.</p>
+  </div>
+</section>
+
+<!-- 7. Keys -->
+<section class="piece keys" id="keys">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Every action has a key.</h2>
+    <p>Press ? to see them all.</p>
+  </div>
+  <div class="sheet reveal" data-field-quiet data-keys>
+    <p class="now" aria-live="polite"><span data-key-label>Next slide of the case</span></p>
+    <ul></ul>
+  </div>
+</section>
+
+<!-- 8. Agents -->
+<section class="piece agents" id="agents">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Agents use the same viewer.</h2>
+    <p>Agents connect through a local socket and an MCP server. Eosin asks before the first screenshot.</p>
+  </div>
+  <figure class="window term reveal" data-term>
+    <div class="chrome">
+      <span class="label is-on">Terminal</span>
+    </div>
+    <pre><code></code></pre>
+  </figure>
+</section>
+
+<!-- 9. Platforms -->
+<section class="piece platforms-piece" id="platforms">
+  <div class="copy reveal" data-field-quiet>
+    <h2 class="heading focus">Native on macOS.</h2>
+    <p>Rune draws the interface on the GPU with Metal.</p>
+    <p class="later">Windows and Linux: coming soon.</p>
+  </div>
+  <div class="built reveal" data-field-quiet>
+    <h3>Built with</h3>
+    <ul class="stack">
+      <li><b>Rust</b><span>Viewer, tile cache and command line.</span></li>
+      <li><b>Rune</b><span>GPU interface, text and layout.</span></li>
+      <li><b>OpenSlide 4</b><span>Reads the vendor formats.</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- 10. Closing -->
+<section class="closing" data-field-loud>
+  <h2 class="title focus" data-field-quiet>Slides never leave your machine.</h2>
+  <p class="lede focus" data-field-quiet>Eosin reads from your disk and draws on your GPU.</p>
+  <a class="btn focus" href="https://github.com/Piyush-io/eosin" data-field-quiet>View on GitHub</a>
+</section>
+
+</main>
+
+<footer class="foot">
+  <span class="brand"><img class="app-icon" src="assets/logo.svg" alt="" width="18" height="18"> Eosin</span>
+  <span>Research build for macOS. Not for clinical diagnosis.</span>
+</footer>
+
+<script src="core.js"></script>
+<script src="tissue.js"></script>
+<script src="field.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

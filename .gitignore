@@ -1,0 +1,7 @@
+/target
+.vendor-ref/
+*.png.tmp
+/shots/*.json
+/shots/
+/dist/
+.taste-skill/

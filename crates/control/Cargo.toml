@@ -1,0 +1,15 @@
+[package]
+name = "wsi-control"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The running viewer's control socket: where it is, and a client for it."
+
+[dependencies]
+serde_json.workspace = true
+wsi-places.workspace = true
+
+# Windows has no Unix sockets in std: the control channel is a named pipe there.
+[target.'cfg(windows)'.dependencies]
+interprocess = "2"

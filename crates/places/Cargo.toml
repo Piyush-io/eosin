@@ -1,0 +1,11 @@
+[package]
+name = "wsi-places"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Where Eosin keeps things on each platform: its cache and its data folders."
+
+[dependencies]
+# The platform's standard folders (Library on macOS, XDG on Linux, AppData on Windows).
+dirs = "7"

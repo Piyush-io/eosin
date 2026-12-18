@@ -1,0 +1,21 @@
+[package]
+name = "wsi-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Slide tools: info, thumbnails, regions and pyramid cache builds; and `ctl`/`mcp` to drive the running viewer."
+
+[[bin]]
+name = "eosin"
+path = "src/main.rs"
+
+[dependencies]
+wsi-places.workspace = true
+wsi-slide = { workspace = true }
+wsi-library = { workspace = true }
+wsi-render = { workspace = true }
+wsi-control = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

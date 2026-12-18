@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/places", "crates/slide", "crates/render", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
+exclude = [".vendor-ref"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99.1"
+license = "MIT"
+repository = "https://github.com/Piyush-io/eosin"
+
+[workspace.dependencies]
+wsi-places = { path = "crates/places" }
+wsi-slide = { path = "crates/slide" }
+wsi-render = { path = "crates/render" }
+wsi-library = { path = "crates/library" }
+wsi-control = { path = "crates/control" }
+wsi-capture = { path = "crates/capture" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+
+[profile.release]
+codegen-units = 16
+debug = "line-tables-only"
+
+# Tile decode and resampling are hot even in debug runs of the app.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.wsi-slide]
+opt-level = 2
+[profile.dev.package.wsi-render]
+opt-level = 2

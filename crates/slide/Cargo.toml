@@ -1,0 +1,25 @@
+[package]
+name = "wsi-slide"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Slide I/O: a uniform tile-source interface over OpenSlide, and a disk-cached pyramid for slides without usable levels."
+
+[dependencies]
+wsi-places.workspace = true
+# OpenSlide through its maintained bindings. No `image` feature: tiles stay plain RGBA buffers.
+# `openslide4` for a bounded per-slide decode cache (OpenSlide >= 4, which Homebrew ships).
+openslide-rs = { version = "3", default-features = false, features = ["openslide4"] }
+# Link Homebrew's shared libopenslide: openslide-sys asks pkg-config for a static library by
+# default, and there is none.
+openslide-sys = { version = "1", features = ["dynamic-link"] }
+# The pyramid cache's tiles: pure-Rust JPEG both ways (zune-jpeg is NEON-accelerated on arm64).
+zune-jpeg = "0.5"
+zune-core = "0.5"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+# The cache folder's name: a stable hash of the slide's identity (std's hasher is not stable).
+blake3 = "1"
+serde = { workspace = true }
+
+[dev-dependencies]

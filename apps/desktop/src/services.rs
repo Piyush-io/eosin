@@ -1,0 +1,354 @@
+//! Work off the UI thread: opening slides, thumbnails and associated images, and building the
+//! pyramids single-level slides need. Each service is one thread with a queue the app replaces or
+//! pushes to; results land in an inbox and wake the app (`Waker`), whose `poll` drains them. The
+//! UI thread never opens a file or decodes an image.
+
+use rune::Pixels;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use wsi_slide::{RgbaImage, Slide, TileSource};
+
+pub type Waker = rune::Waker;
+
+/// Slides held open after nothing shows them, most recent first: flipping back to a slide finds
+/// it open, with its tiles still cached.
+const KEEP_RECENT: usize = 6;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An open slide: the handle every pane, thumbnail and build of the same file shares, so a pane
+/// sees its slide's build progress as it paints in.
+pub struct Opened {
+    /// Names the slide's tiles in the cache (`TileKey::slide`).
+    pub id: u64,
+    pub path: PathBuf,
+    pub slide: Arc<Slide>,
+}
+
+impl Opened {
+    pub fn source(&self) -> Arc<dyn TileSource> {
+        self.slide.clone()
+    }
+}
+
+/// The open slides, by path.
+pub struct Registry {
+    cache_root: PathBuf,
+    next_id: AtomicU64,
+    open: Mutex<OpenSlides>,
+    waker: OnceLock<Waker>,
+}
+
+/// The open slides, and their paths most recently used first.
+#[derive(Default)]
+struct OpenSlides {
+    by_path: HashMap<PathBuf, Arc<Opened>>,
+    recent: VecDeque<PathBuf>,
+}
+
+impl OpenSlides {
+    fn used(&mut self, path: &Path) {
+        self.recent.retain(|p| p != path);
+        self.recent.push_front(path.to_path_buf());
+    }
+}
+
+impl Registry {
+    pub fn new(cache_root: PathBuf) -> Arc<Registry> {
+        Arc::new(Registry { cache_root, next_id: AtomicU64::new(1), open: Mutex::default(), waker: OnceLock::new() })
+    }
+
+    pub fn set_waker(&self, w: Waker) {
+        let _ = self.waker.set(w);
+    }
+
+    pub fn get(&self, path: &Path) -> Option<Arc<Opened>> {
+        lock(&self.open).by_path.get(path).cloned()
+    }
+
+    /// The slide at `path`, opened now if it isn't (off the UI thread: the services call this).
+    pub fn open(&self, path: &Path) -> Result<Arc<Opened>, String> {
+        if let Some(o) = self.touch(path) {
+            return Ok(o);
+        }
+        let slide = Slide::open(path, &self.cache_root).map_err(|e| e.to_string())?;
+        if let Some(w) = self.waker.get() {
+            let w = w.clone();
+            slide.on_progress(move || w());
+        }
+        let opened = Arc::new(Opened { id: self.next_id.fetch_add(1, Ordering::Relaxed), path: path.to_path_buf(), slide: Arc::new(slide) });
+        let mut g = lock(&self.open);
+        // Another thread may have opened it meanwhile: the first one stays.
+        let o = g.by_path.entry(path.to_path_buf()).or_insert(opened).clone();
+        g.used(path);
+        Ok(o)
+    }
+
+    fn touch(&self, path: &Path) -> Option<Arc<Opened>> {
+        let mut g = lock(&self.open);
+        let o = g.by_path.get(path).cloned()?;
+        g.used(path);
+        Some(o)
+    }
+
+    /// Closes slides nothing holds beyond the most recent few; returns their ids, so their tiles
+    /// can leave the cache.
+    pub fn trim(&self) -> Vec<u64> {
+        let mut g = lock(&self.open);
+        let OpenSlides { by_path: map, recent: order } = &mut *g;
+        let mut closed = Vec::new();
+        let mut kept = 0;
+        order.retain(|p| {
+            let Some(o) = map.get(p) else { return false };
+            // Held elsewhere (a pane, a build): stays, and doesn't count against the recent few.
+            if Arc::strong_count(o) > 1 {
+                return true;
+            }
+            kept += 1;
+            if kept <= KEEP_RECENT {
+                return true;
+            }
+            closed.push(o.id);
+            map.remove(p);
+            false
+        });
+        closed
+    }
+}
+
+/// Results landing for the UI thread, with a wake for each.
+pub struct Inbox<T> {
+    items: Mutex<Vec<T>>,
+    waker: OnceLock<Waker>,
+}
+
+impl<T> Inbox<T> {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Inbox { items: Mutex::new(Vec::new()), waker: OnceLock::new() })
+    }
+    pub fn push(&self, t: T) {
+        lock(&self.items).push(t);
+        if let Some(w) = self.waker.get() {
+            w();
+        }
+    }
+    pub fn set_waker(&self, w: Waker) {
+        let _ = self.waker.set(w);
+    }
+    pub fn drain(&self) -> Vec<T> {
+        std::mem::take(&mut *lock(&self.items))
+    }
+}
+
+/// A queue one worker thread pulls from, newest requests first where `urgent`.
+struct Queue<T> {
+    items: Mutex<(VecDeque<T>, bool)>,
+    ready: Condvar,
+}
+
+impl<T: PartialEq> Queue<T> {
+    fn new() -> Arc<Self> {
+        Arc::new(Queue { items: Mutex::new((VecDeque::new(), false)), ready: Condvar::new() })
+    }
+    fn push(&self, t: T, urgent: bool) {
+        let mut g = lock(&self.items);
+        g.0.retain(|x| *x != t);
+        if urgent { g.0.push_front(t) } else { g.0.push_back(t) }
+        self.ready.notify_one();
+    }
+    fn pop(&self) -> Option<T> {
+        let mut g = lock(&self.items);
+        loop {
+            if g.1 {
+                return None;
+            }
+            if let Some(t) = g.0.pop_front() {
+                return Some(t);
+            }
+            g = self.ready.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+    fn close(&self) {
+        lock(&self.items).1 = true;
+        self.ready.notify_all();
+    }
+}
+
+/// What a service hands back.
+pub enum Landed {
+    /// A slide opened for a pane.
+    Opened { path: PathBuf, result: Result<Arc<Opened>, String> },
+    /// A thumbnail: `None` while the slide's pyramid isn't built.
+    Thumb { path: PathBuf, result: Result<Option<RgbaImage>, String> },
+    /// A slide's label and macro images, for the info panel.
+    Associated { path: PathBuf, images: Vec<(String, RgbaImage)> },
+    /// A pyramid build finished (or failed).
+    Built { path: PathBuf, result: Result<wsi_slide::BuildReport, String> },
+    /// A view exported as PNG (or not).
+    /// `quiet`: asked for by an agent, which hears the result itself.
+    Exported { path: PathBuf, result: Result<(), String>, quiet: bool },
+}
+
+#[derive(PartialEq)]
+enum Request {
+    Open(PathBuf),
+    Thumb(PathBuf),
+    Associated(PathBuf),
+}
+
+/// Thumbnails' longer side, in pixels (cards are at most about 240 points across on a 2x screen).
+pub const THUMB_SIDE: u32 = 480;
+
+/// A decoded image as a Rune image. On the UI thread only: Rune's images belong to the thread
+/// that runs the view.
+pub fn pixels(img: RgbaImage) -> Pixels {
+    Pixels::from_shared(img.width, img.height, Arc::from(img.data))
+}
+
+pub struct Services {
+    pub registry: Arc<Registry>,
+    pub inbox: Arc<Inbox<Landed>>,
+    /// Opening for panes: never waits behind thumbnails.
+    open: Arc<Queue<Request>>,
+    /// Thumbnails and associated images.
+    images: Arc<Queue<Request>>,
+    build: Arc<Queue<PathBuf>>,
+    building: Arc<Mutex<Option<PathBuf>>>,
+    cancel: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Services {
+    pub fn new(registry: Arc<Registry>, build_threads: usize) -> Services {
+        let inbox = Inbox::new();
+        let open: Arc<Queue<Request>> = Queue::new();
+        let images: Arc<Queue<Request>> = Queue::new();
+        let build: Arc<Queue<PathBuf>> = Queue::new();
+        let building = Arc::new(Mutex::new(None));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut threads = Vec::new();
+        // One opener, two image workers (thumbnails are a few milliseconds of I/O and resampling
+        // each), one builder (a build uses its own threads).
+        threads.push(spawn("wsi-open", open.clone(), registry.clone(), inbox.clone()));
+        for i in 0..2 {
+            threads.push(spawn(&format!("wsi-images-{i}"), images.clone(), registry.clone(), inbox.clone()));
+        }
+        {
+            let (build, registry, inbox, building, cancel) = (build.clone(), registry.clone(), inbox.clone(), building.clone(), cancel.clone());
+            threads.push(
+                std::thread::Builder::new()
+                    .name("wsi-build".into())
+                    .spawn(move || {
+                        while let Some(path) = build.pop() {
+                            *lock(&building) = Some(path.clone());
+                            let result = registry.open(&path).and_then(|o| match o.slide.build(build_threads, &cancel) {
+                                Ok(r) => Ok(r),
+                                Err(wsi_slide::BuildError::NotNeeded) => Err(String::new()),
+                                Err(e) => Err(e.to_string()),
+                            });
+                            *lock(&building) = None;
+                            if cancel.load(Ordering::Acquire) {
+                                return;
+                            }
+                            // Nothing to build (already built): no news.
+                            if result.as_ref().is_err_and(|e| e.is_empty()) {
+                                continue;
+                            }
+                            inbox.push(Landed::Built { path, result });
+                        }
+                    })
+                    .expect("spawn the build thread"),
+            );
+        }
+        Services { registry, inbox, open, images, build, building, cancel, threads }
+    }
+
+    pub fn set_waker(&self, w: Waker) {
+        self.registry.set_waker(w.clone());
+        let _ = self.inbox.waker.set(w);
+    }
+
+    pub fn open(&self, path: &Path) {
+        self.open.push(Request::Open(path.to_path_buf()), true);
+    }
+
+    pub fn thumb(&self, path: &Path) {
+        self.images.push(Request::Thumb(path.to_path_buf()), false);
+    }
+
+    pub fn associated(&self, path: &Path) {
+        self.images.push(Request::Associated(path.to_path_buf()), true);
+    }
+
+    /// Queues a pyramid build; `urgent` (a slide on screen) goes first.
+    pub fn build(&self, path: &Path, urgent: bool) {
+        if lock(&self.building).as_deref() == Some(path) {
+            return;
+        }
+        self.build.push(path.to_path_buf(), urgent);
+    }
+
+    /// The slide whose pyramid is building now.
+    pub fn building(&self) -> Option<PathBuf> {
+        lock(&self.building).clone()
+    }
+}
+
+fn spawn(name: &str, queue: Arc<Queue<Request>>, registry: Arc<Registry>, inbox: Arc<Inbox<Landed>>) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            while let Some(req) = queue.pop() {
+                let landed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&registry, req)));
+                match landed {
+                    Ok(Some(l)) => inbox.push(l),
+                    Ok(None) => {}
+                    Err(_) => eprintln!("eosin: a background request panicked"),
+                }
+            }
+        })
+        .expect("spawn a service thread")
+}
+
+fn serve(registry: &Registry, req: Request) -> Option<Landed> {
+    Some(match req {
+        Request::Open(path) => Landed::Opened { result: registry.open(&path), path },
+        Request::Thumb(path) => {
+            // A slide already open is shared; one that isn't is opened just for this and closed
+            // again, so browsing a library holds no file handles.
+            let result = match registry.get(&path) {
+                Some(o) => o.slide.thumbnail(THUMB_SIDE).map_err(|e| e.to_string()),
+                None => Slide::open(&path, &registry.cache_root).map_err(|e| e.to_string()).and_then(|s| s.thumbnail(THUMB_SIDE).map_err(|e| e.to_string())),
+            };
+            Landed::Thumb { path, result }
+        }
+        Request::Associated(path) => {
+            let o = registry.open(&path).ok()?;
+            let mut images = Vec::new();
+            for name in ["label", "macro"] {
+                if o.slide.info().has_associated(name)
+                    && let Ok(img) = o.slide.associated_image(name)
+                {
+                    images.push((name.to_string(), img));
+                }
+            }
+            Landed::Associated { path, images }
+        }
+    })
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        self.open.close();
+        self.images.close();
+        self.build.close();
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "wsi-render"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Viewport math, tile planning, background tile loading into a bounded cache, and view export. No UI."
+
+[dependencies]
+wsi-slide = { workspace = true }
+png = { workspace = true }
