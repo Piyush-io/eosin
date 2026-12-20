@@ -251,9 +251,9 @@ impl Services {
         let sweep: Arc<Queue<CacheJob>> = Queue::new();
         let cancel = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
-        // One opener, two image workers (thumbnails are a few milliseconds of I/O and resampling
-        // each), one builder (a build uses its own threads).
-        threads.push(spawn("wsi-open", open.clone(), registry.clone(), inbox.clone()));
+        // One opener (each open on its own short thread), two image workers (thumbnails are a few
+        // milliseconds of I/O and resampling each), one builder (a build uses its own threads).
+        threads.push(spawn_opener(open.clone(), registry.clone(), inbox.clone()));
         for i in 0..2 {
             threads.push(spawn(&format!("wsi-images-{i}"), images.clone(), registry.clone(), inbox.clone()));
         }
@@ -372,6 +372,37 @@ fn spawn(name: &str, queue: Arc<Queue<Request>>, registry: Arc<Registry>, inbox:
             }
         })
         .expect("spawn a service thread")
+}
+
+/// The opener: each open runs on a thread of its own, so one file that can't be read yet (macOS
+/// holding the read while it asks for access to the folder, a slow network share) never holds
+/// up the next. A path already opening isn't opened twice.
+fn spawn_opener(queue: Arc<Queue<Request>>, registry: Arc<Registry>, inbox: Arc<Inbox<Landed>>) -> std::thread::JoinHandle<()> {
+    let opening: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
+    std::thread::Builder::new()
+        .name("wsi-open".into())
+        .spawn(move || {
+            while let Some(req) = queue.pop() {
+                let Request::Open(path) = req else { continue };
+                if !lock(&opening).insert(path.clone()) {
+                    continue;
+                }
+                let (registry, inbox, opening) = (registry.clone(), inbox.clone(), opening.clone());
+                let spawned = std::thread::Builder::new().name("wsi-open-file".into()).spawn(move || {
+                    let landed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&registry, Request::Open(path.clone()))));
+                    lock(&opening).remove(&path);
+                    match landed {
+                        Ok(Some(l)) => inbox.push(l),
+                        Ok(None) => {}
+                        Err(_) => inbox.push(Landed::Opened { path, result: Err("opening the slide failed unexpectedly".into()) }),
+                    }
+                });
+                if let Err(e) = spawned {
+                    eprintln!("eosin: couldn't start an open: {e}");
+                }
+            }
+        })
+        .expect("spawn the opener")
 }
 
 /// Work for the disk-cache thread (a job already waiting isn't queued twice).

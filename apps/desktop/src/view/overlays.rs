@@ -15,7 +15,7 @@ const EDGE: f32 = 12.0;
 const SCALE_BAR_MAX: f64 = 120.0;
 
 /// The slide's name when panes are compared (top left); magnification, its presets and the scale
-/// bar (bottom left) where the pane shows readouts.
+/// bar (bottom left) on every pane; the presets where the pane shows controls.
 pub fn pane_chips(s: &App, k: &Kit, i: usize, p: &Pane, seat: Seat) -> Vec<El> {
     let mut out = Vec::new();
     if p.slide.is_none() || p.camera.is_none() {
@@ -26,14 +26,15 @@ pub fn pane_chips(s: &App, k: &Kit, i: usize, p: &Pane, seat: Seat) -> Vec<El> {
         let label = text(name).font(k.ty.small_medium).color(if seat.focused { chip_text() } else { chip_muted() });
         out.push(el().key("pane-name").pin(Some(EDGE), Some(EDGE), None, None).child(chip(label)));
     }
-    if !seat.readouts() {
-        return out;
-    }
     let now = p.magnification(s.scale);
     let mag = now.map_or_else(|| "–".to_string(), format_mag);
-    let mag_chip = chip(chip_label(mag, k)).help(match p.slide.as_ref().and_then(|o| o.slide_info().objective_source) {
+    let scanned = match p.slide.as_ref().and_then(|o| o.slide_info().objective_source) {
         Some(src) => format!("Magnification (scanned at {}, from the {})", p.objective().map(format_mag).unwrap_or_default(), src.label()),
         None => "Magnification (objective inferred from the pixel size)".into(),
+    };
+    let mag_chip = chip(chip_label(mag, k)).help(match p.digital_zoom(s.scale) {
+        Some(d) => format!("{scanned}. Digital zoom: each scanned pixel is {d:.1} screen pixels across, so there is no more detail"),
+        None => scanned,
     });
     let mut bar_w = UNCALIBRATED_W;
     let bar = match p.um_per_point() {
@@ -51,7 +52,8 @@ pub fn pane_chips(s: &App, k: &Kit, i: usize, p: &Pane, seat: Seat) -> Vec<El> {
     let readout = row().key("scale-row").items_center().gap(6.0).child(mag_chip);
     let row_w = MAG_CHIP_W + 6.0 + bar_w;
     let presets_w = steps.len() as f32 * PRESET_W + 8.0;
-    let corner = match chip_layout(room, row_w, presets_w) {
+    let layout = if seat.controls() { chip_layout(room, row_w, presets_w) } else { ChipLayout::NoPresets };
+    let corner = match layout {
         ChipLayout::OneLine => readout.child(presets(k, i, p, now, steps)).child(bar),
         ChipLayout::PresetsAbove => col().gap(6.0).child(presets(k, i, p, now, steps)).child(readout.child(bar)),
         ChipLayout::NoPresets => readout.child(bar),

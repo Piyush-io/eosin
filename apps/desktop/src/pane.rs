@@ -9,6 +9,7 @@ use crate::services::Opened;
 use rune::Live;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use wsi_render::viewport::{level_for, magnification, zoom_for_magnification};
 use wsi_render::{Camera, Plan};
 
@@ -79,7 +80,48 @@ pub struct Pane {
     pub ruler: Option<[[f64; 2]; 2]>,
     /// A box being drawn (the Box tool), corners in slide points: saved on release.
     pub sketch: Option<[[f64; 2]; 2]>,
+    /// When the pane asked for its slide, while the open hasn't come back.
+    pub opening: Option<Instant>,
 }
+
+/// What linking needs to know about a pane's slide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Facts {
+    pub size: (u64, u64),
+    pub mpp: Option<f64>,
+    pub objective: Option<f64>,
+}
+
+/// An open still pending this long shows as `opening` in the agent's state.
+pub const OPEN_SLOW: Duration = Duration::from_secs(3);
+/// An open still pending this long shows as an error (a late open still lands).
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What a pane's pending open looks like after `waited`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    /// Under [`OPEN_SLOW`]: nothing to say yet.
+    Quick,
+    /// Slow: worth saying.
+    Slow,
+    /// Past [`OPEN_TIMEOUT`]: an error.
+    TimedOut,
+}
+
+pub fn opening_after(waited: Duration) -> Opening {
+    if waited >= OPEN_TIMEOUT {
+        Opening::TimedOut
+    } else if waited >= OPEN_SLOW {
+        Opening::Slow
+    } else {
+        Opening::Quick
+    }
+}
+
+/// What a slow open tells the agent and the reader.
+pub const OPEN_SLOW_NOTE: &str = "waiting to read the file (macOS may be asking for access to this folder)";
+/// The error a timed-out open shows.
+pub const OPEN_TIMEOUT_ERROR: &str = "the file could not be read after 30 s. macOS may be asking for access to its folder: allow it, or turn it on in System Settings > Privacy & Security > Files and Folders. The slide opens by itself once the file can be read";
 
 impl Pane {
     pub fn new(id: u64, path: PathBuf, start: Start) -> Pane {
@@ -100,7 +142,13 @@ impl Pane {
             fling: None,
             ruler: None,
             sketch: None,
+            opening: Some(Instant::now()),
         }
+    }
+
+    /// The slide's size, calibration and objective, once it is open.
+    pub fn facts(&self) -> Option<Facts> {
+        Some(Facts { size: self.size()?, mpp: self.mpp(), objective: self.objective() })
     }
 
     pub fn size(&self) -> Option<(u64, u64)> {
@@ -169,6 +217,11 @@ impl Pane {
     /// factor applied.
     pub fn zoom(&mut self, factor: f64, anchor: [f64; 2], scale: f64) -> f64 {
         let Some(size) = self.size() else { return 1.0 };
+        self.zoom_in(size, factor, anchor, scale)
+    }
+
+    /// [`Pane::zoom`] for a slide of `size`.
+    pub fn zoom_in(&mut self, size: (u64, u64), factor: f64, anchor: [f64; 2], scale: f64) -> f64 {
         let Some(c) = &mut self.camera else { return 1.0 };
         let before = c.zoom;
         c.zoom_about(factor, anchor, self.view);
@@ -186,10 +239,17 @@ impl Pane {
 
     /// Sets the zoom outright, about the view's centre.
     pub fn set_zoom(&mut self, zoom: f64, scale: f64) {
+        if let Some(size) = self.size() {
+            self.set_zoom_in(size, zoom, scale);
+        }
+    }
+
+    /// [`Pane::set_zoom`] for a slide of `size`.
+    pub fn set_zoom_in(&mut self, size: (u64, u64), zoom: f64, scale: f64) {
         if let Some(c) = &self.camera {
             let factor = zoom / c.zoom;
             let centre = [self.view[0] * 0.5, self.view[1] * 0.5];
-            self.zoom(factor, centre, scale);
+            self.zoom_in(size, factor, centre, scale);
         }
     }
 
@@ -201,7 +261,7 @@ impl Pane {
         self.fit_for(size, objective, scale);
     }
 
-    fn fit_for(&mut self, size: Option<(u64, u64)>, objective: Option<f64>, scale: f64) {
+    pub fn fit_for(&mut self, size: Option<(u64, u64)>, objective: Option<f64>, scale: f64) {
         self.start = Start::Fit;
         self.camera = None;
         self.place_for(size, objective, scale);
@@ -209,8 +269,12 @@ impl Pane {
 
     /// The pane is placed and not zoomed in past its fit: nobody is reading a detail in it.
     pub fn at_overview(&self) -> bool {
-        let (Some(c), Some(size)) = (self.camera, self.size()) else { return false };
-        c.zoom <= Camera::fit(size, self.view, 1.0).zoom * 1.05
+        self.size().is_some_and(|size| self.at_overview_in(size))
+    }
+
+    /// [`Pane::at_overview`] for a slide of `size`.
+    pub fn at_overview_in(&self, size: (u64, u64)) -> bool {
+        self.camera.is_some_and(|c| c.zoom <= Camera::fit(size, self.view, 1.0).zoom * 1.05)
     }
 
     /// The whole slide is in view (to within 2% of its size each way): it's fitted, or smaller.
@@ -222,6 +286,12 @@ impl Pane {
     /// The magnification shown, as a microscope's objective would give it.
     pub fn magnification(&self, scale: f64) -> Option<f64> {
         Some(magnification(self.camera?.zoom, scale, self.objective()?))
+    }
+
+    /// How far past the scan's own resolution the view is blown up (`2.0`: each slide pixel
+    /// two device pixels across); none at or below it. Digital zoom shows no new detail.
+    pub fn digital_zoom(&self, scale: f64) -> Option<f64> {
+        digital_zoom(self.camera?.zoom, scale)
     }
 
     /// Microns a view point spans.
@@ -339,6 +409,13 @@ pub fn format_um2(um2: f64) -> String {
     format!("{grouped} µm²")
 }
 
+/// Device pixels a slide pixel spans at `zoom` (points a slide pixel) on a screen of `scale`,
+/// when that is more than one: the view is past the scan's own resolution.
+pub fn digital_zoom(zoom: f64, scale: f64) -> Option<f64> {
+    let k = zoom * scale;
+    (k > 1.0 + 1e-6).then_some(k)
+}
+
 /// A magnification as a microscope labels it: `40x`, `2.5x`, `0.6x`.
 pub fn format_mag(mag: f64) -> String {
     if mag >= 9.95 {
@@ -428,6 +505,15 @@ mod tests {
         let note = building_note(&[("AB-1007-25.tiff".into(), 0.42)]).unwrap();
         assert!(note.contains("AB-1007-25.tiff 42%"), "{note}");
         assert!(note.contains("wait again"), "{note}");
+    }
+
+    #[test]
+    fn a_pending_open_turns_slow_then_times_out() {
+        assert_eq!(opening_after(Duration::from_millis(500)), Opening::Quick);
+        assert_eq!(opening_after(OPEN_SLOW), Opening::Slow);
+        assert_eq!(opening_after(Duration::from_secs(29)), Opening::Slow);
+        assert_eq!(opening_after(OPEN_TIMEOUT), Opening::TimedOut);
+        assert!(Pane::new(1, PathBuf::from("a.tiff"), Start::Fit).opening.is_some(), "a new pane waits for its slide");
     }
 
     #[test]

@@ -60,6 +60,11 @@ cat > "$contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.medical</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>Eosin opens the slides you keep on your Desktop. It only reads them.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Eosin opens the slides you keep in Documents. It only reads them.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Eosin opens the slides you keep in Downloads. It only reads them.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Eosin opens slides on external drives. It only reads them.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Eosin opens slides on network shares. It only reads them.</string>
 </dict>
 </plist>
 EOF

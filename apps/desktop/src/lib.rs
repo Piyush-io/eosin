@@ -17,6 +17,7 @@ pub mod display;
 pub mod export;
 pub mod keys;
 pub mod layer;
+pub mod link;
 pub mod observations;
 pub mod pane;
 pub mod scenes;

@@ -253,7 +253,8 @@ pub fn handle(s: &mut App, cmd: Command, tx: &mut Tx) -> bool {
         "export" => export(s, &req, cmd.reply.clone()),
         "wait" => {
             let ms = req.get("timeout_ms").and_then(Value::as_f64).unwrap_or(30_000.0);
-            s.waits.push((tx.clock() + ms / 1000.0, cmd.reply.clone()));
+            // The wall clock: the window's frame clock stands still while nothing draws.
+            s.waits.push((std::time::Instant::now() + Duration::from_secs_f64(ms.max(0.0) / 1000.0), cmd.reply.clone()));
             tx.wake_after(Duration::from_millis(ms as u64));
             None
         }
@@ -507,17 +508,49 @@ pub fn answer_waits(s: &mut App, now: f64) {
         .map(|t| t.panes.iter().filter_map(|p| Some((p.path.file_name()?.to_string_lossy().into_owned(), p.building()?))).collect())
         .unwrap_or_default();
     let note = crate::pane::building_note(&building);
-    s.waits.retain(|(due, reply)| {
-        if settled {
+    let panes: Vec<&Pane> = s.tabs.iter().flat_map(|t| &t.panes).collect();
+    let reason = unsettled_reason(&panes, !building.is_empty());
+    let now = std::time::Instant::now();
+    s.waits.retain(|(due, reply)| match wait_answer(settled, now, *due) {
+        Some(true) => {
             let _ = reply.send(ok(json!({ "settled": true, "state": state })));
             false
-        } else if now >= *due {
-            let _ = reply.send(ok(json!({ "settled": false, "building": note, "state": state })));
-            false
-        } else {
-            true
         }
+        Some(false) => {
+            let _ = reply.send(ok(json!({ "settled": false, "reason": reason, "building": note, "state": state })));
+            false
+        }
+        None => true,
     });
+}
+
+/// What a `wait` due at `due` answers now: settled, out of time (not settled), or nothing yet.
+fn wait_answer(settled: bool, now: std::time::Instant, due: std::time::Instant) -> Option<bool> {
+    if settled {
+        Some(true)
+    } else if now >= due {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Why the viewer isn't settled, in a line an agent can act on. `building`: a slide on screen
+/// is still building its pyramid.
+fn unsettled_reason(panes: &[&Pane], building: bool) -> String {
+    let name = |p: &Pane| p.path.file_name().map_or_else(|| p.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let opening: Vec<String> = panes.iter().filter(|p| p.slide.is_none() && p.error.is_none()).map(|p| name(p)).collect();
+    if !opening.is_empty() {
+        return format!("slide not open yet: {}", opening.join(", "));
+    }
+    let failed: Vec<String> = panes.iter().filter_map(|p| Some(format!("{}: {}", name(p), p.error.as_ref()?))).collect();
+    if !failed.is_empty() {
+        return format!("slide could not open: {}", failed.join("; "));
+    }
+    if building {
+        return "pyramid still building".into();
+    }
+    "tiles still loading".into()
 }
 
 fn str_arg(req: &Value, key: &str) -> Option<String> {
@@ -632,13 +665,15 @@ fn pane_value(s: &App, p: &Pane) -> Value {
         "note": entry.and_then(|e| e.name.note.as_ref()),
         "case": entry.and_then(|e| e.name.case.clone()),
         "open": p.slide.is_some(),
+        "opening": opening_json(p),
         "error": p.error,
         "size": p.size().map(|(w, h)| [w, h]),
         "center": c.map(|c| c.center),
         "visible": visible,
         "zoom": c.map(|c| c.zoom),
         "magnification": p.magnification(s.scale),
-        "magnification_label": p.magnification(s.scale).map(format_mag),
+        "magnification_label": p.magnification(s.scale).map(|m| mag_label(m, p.digital_zoom(s.scale))),
+        "digital_zoom": p.digital_zoom(s.scale),
         "um_per_px": p.mpp(),
         "level": p.plan.level,
         "tiles_drawn": p.plan.draw.len(),
@@ -648,6 +683,23 @@ fn pane_value(s: &App, p: &Pane) -> Value {
         "ruler_um": p.ruler_length().and_then(|(um, _)| um),
         "adjust": adjust_json(s.adjustment(&p.path)),
     })
+}
+
+/// A pending open that is slow: how long it has waited and what is likely holding it.
+fn opening_json(p: &Pane) -> Value {
+    use crate::pane::{OPEN_SLOW_NOTE, Opening, opening_after};
+    match p.opening.map(|t| (t.elapsed(), opening_after(t.elapsed()))) {
+        Some((waited, Opening::Slow | Opening::TimedOut)) => json!({ "since_ms": waited.as_millis() as u64, "note": OPEN_SLOW_NOTE }),
+        _ => Value::Null,
+    }
+}
+
+/// A magnification label that says when the view is past the scan's own resolution.
+fn mag_label(mag: f64, digital: Option<f64>) -> String {
+    match digital {
+        Some(_) => format!("{} (digital zoom)", format_mag(mag)),
+        None => format_mag(mag),
+    }
 }
 
 /// The pyramid cache on disk as the last housekeeping sweep left it (none before the first).
@@ -696,4 +748,47 @@ pub fn state(s: &App) -> Value {
         "voice": { "hex": s.voice.available(), "state": format!("{:?}", s.voice.state) },
         "update": s.updater.describe(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_wait_holds_until_settled_or_its_deadline() {
+        let now = Instant::now();
+        let due = now + Duration::from_secs(180);
+        assert_eq!(wait_answer(false, now, due), None, "not settled and in time: keep waiting");
+        assert_eq!(wait_answer(false, now + Duration::from_secs(179), due), None);
+        assert_eq!(wait_answer(false, due, due), Some(false), "out of time");
+        assert_eq!(wait_answer(true, now, due), Some(true), "settled answers at once");
+    }
+
+    #[test]
+    fn an_unsettled_wait_says_why() {
+        let mut a = Pane::new(1, PathBuf::from("/slides/AB-1001.tiff"), Start::Fit);
+        let mut b = Pane::new(2, PathBuf::from("/slides/AB-1002.svs"), Start::Fit);
+        assert_eq!(unsettled_reason(&[&a, &b], false), "slide not open yet: AB-1001.tiff, AB-1002.svs");
+        a.error = Some("not a slide".into());
+        b.error = Some(crate::pane::OPEN_TIMEOUT_ERROR.into());
+        let r = unsettled_reason(&[&a, &b], false);
+        assert!(r.starts_with("slide could not open: AB-1001.tiff: not a slide; AB-1002.svs: "), "{r}");
+        assert!(r.contains("Files and Folders"), "{r}");
+        assert_eq!(unsettled_reason(&[], true), "pyramid still building");
+    }
+
+    #[test]
+    fn a_slow_open_shows_and_digital_zoom_is_labelled() {
+        let mut p = Pane::new(1, PathBuf::from("AB-1001.tiff"), Start::Fit);
+        assert_eq!(opening_json(&p), Value::Null, "a fresh open says nothing yet");
+        p.opening = Instant::now().checked_sub(Duration::from_secs(5));
+        let o = opening_json(&p);
+        assert!(o["since_ms"].as_u64().unwrap() >= 5000, "{o}");
+        assert!(o["note"].as_str().unwrap().contains("macOS may be asking"), "{o}");
+        p.opening = None;
+        assert_eq!(opening_json(&p), Value::Null, "the open landed");
+        assert_eq!(mag_label(41.0, Some(2.05)), "41x (digital zoom)");
+        assert_eq!(mag_label(6.9, None), "6.9x");
+    }
 }

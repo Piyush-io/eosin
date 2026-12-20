@@ -213,7 +213,8 @@ pub struct App {
     /// Whether agents may capture the screen, and the captures waiting for the reader to say.
     pub captures: crate::consent::Captures,
     /// `wait` requests: when they give up, and where the answer goes.
-    pub waits: Vec<(f64, std::sync::mpsc::Sender<serde_json::Value>)>,
+    /// Agents' `wait`s: when each runs out (wall clock), and where its answer goes.
+    pub waits: Vec<(std::time::Instant, std::sync::mpsc::Sender<serde_json::Value>)>,
     /// Replies a later frame answers, with deadlines.
     pub pending: crate::control::Pending,
     next_id: u64,
@@ -360,7 +361,10 @@ impl App {
         let id = self.id();
         let mut p = Pane::new(id, path.to_path_buf(), start);
         match self.services.registry.get(path) {
-            Some(o) => p.slide = Some(o),
+            Some(o) => {
+                p.slide = Some(o);
+                p.opening = None;
+            }
             None => self.services.open(path),
         }
         // A slide from outside the library (an agent's path) gets its thumbnail too: the minimap
@@ -593,39 +597,21 @@ impl App {
         }
     }
 
-    /// Zooms pane `i` about `anchor` (its view points) and the panes linked to it by the same
-    /// factor (each about the same point of its own view).
+    /// Zooms pane `i` about `anchor` (its view points); linked panes (unless `alone`) take its
+    /// microns a point, each about the same point of its own view (see [`crate::link`]).
     pub fn zoom(&mut self, i: usize, factor: f64, anchor: [f64; 2], alone: bool) {
         let scale = self.scale;
-        let targets = self.targets(i, alone);
         let Some(t) = self.tab_mut() else { return };
-        let Some(p) = t.panes.get_mut(i) else { return };
-        let applied = p.zoom(factor, anchor, scale);
-        for j in targets.into_iter().filter(|j| *j != i) {
-            t.panes[j].zoom(applied, anchor, scale);
-        }
+        let linked = t.linked && !alone;
+        crate::link::zoom(&mut t.panes, i, factor, anchor, linked, scale, Pane::facts);
     }
 
-    /// Matches the other panes' zoom to pane `from`'s, in microns a point where both are
-    /// calibrated.
+    /// Matches the other panes' microns a point to pane `from`'s, when the tab is linked.
     pub fn sync_zoom(&mut self, from: usize) {
         let scale = self.scale;
         let Some(t) = self.tab_mut() else { return };
-        if !t.linked {
-            return;
-        }
-        let Some(src) = t.panes.get(from) else { return };
-        let (Some(zoom), mpp) = (src.camera.map(|c| c.zoom), src.mpp()) else { return };
-        for j in 0..t.panes.len() {
-            if j == from {
-                continue;
-            }
-            let p = &mut t.panes[j];
-            let z = match (mpp, p.mpp()) {
-                (Some(a), Some(b)) => zoom * b / a,
-                _ => zoom,
-            };
-            p.set_zoom(z, scale);
+        if t.linked {
+            crate::link::match_to(&mut t.panes, from, scale, Pane::facts);
         }
     }
 
@@ -652,12 +638,12 @@ impl App {
         self.pan(i, delta, false);
     }
 
+    /// Fits the front tab: every pane shows its whole slide, linked or not (see
+    /// [`crate::link::fit`]).
     pub fn fit(&mut self) {
         let scale = self.scale;
         let Some(t) = self.tab_mut() else { return };
-        for p in &mut t.panes {
-            p.fit(scale);
-        }
+        crate::link::fit(&mut t.panes, scale, Pane::facts);
     }
 
     /// Picks `tool`, or goes back to panning if it's already picked.
@@ -793,12 +779,13 @@ impl App {
         }
     }
 
-    /// Lines up the front tab's linked panes once all are placed, while none is zoomed in: a
-    /// camera placed, a slide opened or a tissue box landed late never moves a pane the reader
-    /// is working in.
+    /// Lines up the front tab's linked panes while the focused one isn't zoomed in: a camera
+    /// placed, a slide opened or a tissue box landed late never moves a view the reader is
+    /// working in. (Only the focused pane counts: the others take its microns a point, which
+    /// can be past their own fit.)
     fn align_unread(&mut self) {
         let Some(t) = self.tab() else { return };
-        if t.linked && t.panes.iter().all(Pane::at_overview) {
+        if t.linked && t.panes.iter().all(|p| p.camera.is_some()) && t.focused().at_overview() {
             let f = t.focus;
             self.align_linked(f);
         }
@@ -848,7 +835,10 @@ impl App {
             changed |= p.place(scale);
         }
         if changed {
-            // A pane just got its camera: linked panes line up once all have one.
+            // A pane just got its camera: linked panes take the focused pane's microns a point,
+            // and line up once all have one.
+            let f = self.tabs[ti].focus;
+            self.sync_zoom(f);
             self.align_unread();
         }
         let tab = &mut self.tabs[ti];
@@ -1097,6 +1087,7 @@ impl App {
                     let mut needs_build = false;
                     for t in &mut self.tabs {
                         for p in t.panes.iter_mut().filter(|p| p.path == path && p.slide.is_none()) {
+                            p.opening = None;
                             match &result {
                                 Ok(o) => {
                                     self.annotations.of(&path);
@@ -1179,6 +1170,35 @@ impl App {
     /// The build fraction of a slide building now.
     pub fn build_fraction(&self, path: &Path) -> Option<f32> {
         self.progress.get(path).map(|k| *k as f32 / 1000.0)
+    }
+
+    /// Turns opens pending past [`crate::pane::OPEN_TIMEOUT`] into errors the reader and agents
+    /// see (a late open still lands and clears it), and wakes for the next threshold. Whether
+    /// the view changed.
+    fn check_opening(&mut self, tx: &mut Tx) -> bool {
+        use crate::pane::{OPEN_SLOW, OPEN_TIMEOUT, OPEN_TIMEOUT_ERROR, Opening, opening_after};
+        let mut changed = false;
+        let mut next: Option<std::time::Duration> = None;
+        for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+            let Some(since) = p.opening else { continue };
+            let waited = since.elapsed();
+            let due = match opening_after(waited) {
+                Opening::TimedOut => {
+                    if p.error.is_none() {
+                        p.error = Some(OPEN_TIMEOUT_ERROR.into());
+                        changed = true;
+                    }
+                    continue;
+                }
+                Opening::Slow => OPEN_TIMEOUT - waited,
+                Opening::Quick => OPEN_SLOW - waited,
+            };
+            next = Some(next.map_or(due, |n| n.min(due)));
+        }
+        if let Some(d) = next {
+            tx.wake_after(d);
+        }
+        changed
     }
 
     /// The front tab shows every tile it wants, and nothing is on its way (for `--settle`).
@@ -1275,6 +1295,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         rebuild |= crate::control::handle(s, cmd, tx);
     }
     rebuild |= s.take_progress();
+    rebuild |= s.check_opening(tx);
     // A fling moves on every frame until it stops.
     let dt = (now - s.frames.2).clamp(0.0, 0.05);
     s.frames.2 = now;

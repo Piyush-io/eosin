@@ -46,13 +46,35 @@ pub fn described(description: &str) -> Described {
             continue;
         }
         match key.trim().to_ascii_lowercase().as_str() {
-            // A pixel bigger than 100 µm isn't a microscope's: a field that means something else.
-            "mpp" if v < 100.0 => out.mpp = Some(v),
+            "mpp" if plausible_mpp(v) => out.mpp = Some(v),
             "appmag" if v <= 200.0 => out.magnification = Some(v),
             _ => {}
         }
     }
     out
+}
+
+/// A pixel size a slide scanner can produce, in µm: from about 100x (0.05) down to a 1x overview
+/// (10). Outside it the number is not a calibration: generic TIFFs carry a resolution tag that is
+/// often a page size in inches or a default (CMU-1.tiff reads 1000 µm/px), not a scan.
+fn plausible_mpp(mpp: f64) -> bool {
+    (0.05..=10.0).contains(&mpp)
+}
+
+/// The slide's pixel size and where it came from. The scanner's own description wins over
+/// OpenSlide's value (for generic TIFFs that value is the TIFF resolution tag); a value that isn't
+/// [`plausible_mpp`] counts as no calibration at all, so the slide reads as uncalibrated rather
+/// than at a wrong scale.
+fn calibration(openslide_x: Option<f64>, openslide_y: Option<f64>, described: Option<f64>) -> (Option<(f64, f64)>, Option<MetaSource>) {
+    if let Some(m) = described.filter(|m| plausible_mpp(*m)) {
+        return (Some((m, m)), Some(MetaSource::Description));
+    }
+    let (x, y) = (openslide_x.filter(|v| plausible_mpp(*v)), openslide_y.filter(|v| plausible_mpp(*v)));
+    match (x, y) {
+        (Some(x), Some(y)) => (Some((x, y)), Some(MetaSource::OpenSlide)),
+        (Some(m), None) | (None, Some(m)) => (Some((m, m)), Some(MetaSource::OpenSlide)),
+        (None, None) => (None, None),
+    }
 }
 
 impl OpenSlideSource {
@@ -69,14 +91,7 @@ impl OpenSlideSource {
         }
         let num = |k: &str| properties.get(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
         let described = properties.get("openslide.comment").or_else(|| properties.get("tiff.ImageDescription")).map(|d| described(d)).unwrap_or_default();
-        let (mpp, mpp_source) = match (num("openslide.mpp-x"), num("openslide.mpp-y")) {
-            (Some(x), Some(y)) => (Some((x, y)), Some(MetaSource::OpenSlide)),
-            (Some(x), None) | (None, Some(x)) => (Some((x, x)), Some(MetaSource::OpenSlide)),
-            _ => match described.mpp {
-                Some(m) => (Some((m, m)), Some(MetaSource::Description)),
-                None => (None, None),
-            },
-        };
+        let (mpp, mpp_source) = calibration(num("openslide.mpp-x"), num("openslide.mpp-y"), described.mpp);
         let (objective, objective_source) = match num("openslide.objective-power") {
             Some(o) => (Some(o), Some(MetaSource::OpenSlide)),
             None => (described.magnification, described.magnification.map(|_| MetaSource::Description)),
@@ -220,5 +235,25 @@ mod tests {
     fn ignores_what_is_not_a_calibration() {
         assert_eq!(described("Aperio Image Library|1024x768 -> 512x384"), Described::default());
         assert_eq!(described("MPP = nan|AppMag = -3|MPP = 1000"), Described::default());
+    }
+
+    #[test]
+    fn a_tiff_resolution_tag_that_is_not_a_scan_reads_as_uncalibrated() {
+        // CMU-1.tiff: OpenSlide derives 1000 µm/px from the TIFF resolution tag.
+        assert_eq!(calibration(Some(1000.0), Some(1000.0), None), (None, None));
+        assert_eq!(calibration(Some(0.01), None, None), (None, None));
+        assert_eq!(calibration(Some(25.4), Some(0.25), None), (Some((0.25, 0.25)), Some(MetaSource::OpenSlide)));
+    }
+
+    #[test]
+    fn the_scanners_description_wins_over_the_tiff_tag() {
+        assert_eq!(calibration(Some(1000.0), Some(1000.0), Some(0.241158)), (Some((0.241158, 0.241158)), Some(MetaSource::Description)));
+        assert_eq!(calibration(Some(0.25), Some(0.25), Some(0.241158)), (Some((0.241158, 0.241158)), Some(MetaSource::Description)));
+    }
+
+    #[test]
+    fn a_plain_openslide_calibration_is_kept() {
+        assert_eq!(calibration(Some(0.499), Some(0.4991), None), (Some((0.499, 0.4991)), Some(MetaSource::OpenSlide)));
+        assert_eq!(calibration(None, None, None), (None, None));
     }
 }

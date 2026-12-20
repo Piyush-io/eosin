@@ -15,7 +15,7 @@ use wsi_control::archive;
 pub fn body(s: &App, k: &Kit, dark: bool) -> El {
     let Front::Viewer(ti) = s.front else { unreachable!("a viewer tab is in front") };
     let t = &s.tabs[ti];
-    let rail = s.show_rail.then(|| rail(s, k));
+    let rail = s.show_rail.then(|| rail(s, k)).flatten();
     let side = s.panel.map(|which| panel::panel(s, k, t.focused(), which));
     let many = t.panes.len() > 1;
     // Each pane is its own rounded card on the frame.
@@ -34,9 +34,10 @@ pub struct Seat {
 }
 
 impl Seat {
-    /// Linked compare panes move as one, so the readouts (magnification, presets, scale bar,
-    /// minimap) show once, on the focused pane; a lone or unlinked pane shows its own.
-    pub fn readouts(self) -> bool {
+    /// Every pane shows its own magnification, scale bar and minimap: linked slides can sit at
+    /// different magnifications (each at least its whole-slide view). Linked panes zoom as one,
+    /// so the magnification presets show once, on the focused pane.
+    pub fn controls(self) -> bool {
         !self.many || !self.linked || self.focused
     }
 }
@@ -76,7 +77,7 @@ fn toolbar(s: &App, k: &Kit) -> El {
         .min_w(0.0)
         .items_center()
         .gap(2.0)
-        .child(tool_button(k, "t-rail", &ic::SIDEBAR, "Case slides", "S", s.show_rail, |s| s.show_rail = !s.show_rail))
+        .children(rail_case(s).is_some().then(|| tool_button(k, "t-rail", &ic::SIDEBAR, "Case slides", "S", s.show_rail, |s| s.show_rail = !s.show_rail)))
         .child(row().px(8.0).gap(8.0).items_center().min_w(0.0).child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate()).child(text(sub).font(k.ty.small).color(c.text_faint).truncate()));
     let shown = Tool::shown();
     let picked = shown.iter().position(|x| *x == s.tool);
@@ -141,17 +142,21 @@ fn capitalise(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// The case the rail lists: the focused slide's, when it has other slides to choose. A slide
+/// opened outside the library has no case, and a one-slide case would only repeat the title.
+fn rail_case(s: &App) -> Option<&wsi_library::Case> {
+    let focused = &s.tab()?.focused().path;
+    s.locate(focused).and_then(|(ci, _)| s.library.as_ref()?.cases.get(ci)).filter(|case| case.slides.len() > 1)
+}
+
 /// The case's slides, H&E first: a press shows one in the focused pane, ⌥-press adds it as a
-/// compare pane.
-fn rail(s: &App, k: &Kit) -> El {
+/// compare pane. None when [`rail_case`] has no case.
+fn rail(s: &App, k: &Kit) -> Option<El> {
     let c = &k.c;
     let t = s.tab().expect("a viewer tab");
     let shown: Vec<&std::path::Path> = t.panes.iter().map(|p| p.path.as_path()).collect();
     let focused = &t.focused().path;
-    let case = s.locate(focused).and_then(|(ci, _)| s.library.as_ref()?.cases.get(ci));
-    let Some(case) = case else {
-        return col().key("rail").w(RAIL_W).h_full();
-    };
+    let case = rail_case(s)?;
     let items = case.slides.iter().map(|e| {
         let on = e.path == *focused;
         let other = !on && shown.contains(&e.path.as_path());
@@ -200,13 +205,15 @@ fn rail(s: &App, k: &Kit) -> El {
                     .children(block.map(|b| text(b).font(k.ty.small).color(c.text_faint).truncate())),
             )
     });
-    col()
-        .key("rail")
-        .w(RAIL_W)
-        .h_full()
-        .px(INSET)
-        .child(row().h(TOOLBAR_H).px(6.0).items_center().child(text(case.name.clone()).font(k.ty.small_medium).color(c.text_faint).truncate()))
-        .child(col().key("rail-list").w_full().grow(1.0).min_h(0.0).gap(2.0).scroll(ScrollSpec::default()).children(items))
+    Some(
+        col()
+            .key("rail")
+            .w(RAIL_W)
+            .h_full()
+            .px(INSET)
+            .child(row().h(TOOLBAR_H).px(6.0).items_center().child(text(case.name.clone()).font(k.ty.small_medium).color(c.text_faint).truncate()))
+            .child(col().key("rail-list").w_full().grow(1.0).min_h(0.0).gap(2.0).scroll(ScrollSpec::default()).children(items)),
+    )
 }
 
 fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
@@ -250,11 +257,11 @@ fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
     }
     body = body.children(overlays::ruler(k, p));
     body = body.children(overlays::pane_chips(s, k, i, p, seat));
-    if s.show_minimap && seat.readouts() {
+    if s.show_minimap {
         body = body.children(overlays::minimap(s, k, i, p));
     }
     body = body.children(overlays::building(s, k, p));
-    if s.show_debug && seat.readouts() {
+    if s.show_debug && seat.controls() {
         body = body.child(overlays::debug(s, k, p));
     }
     // In compare, the focused pane is ringed (as QuPath's active viewer): keys and tools act on it.

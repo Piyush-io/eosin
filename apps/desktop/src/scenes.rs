@@ -23,6 +23,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("x40", |s| scene(s, x40)),
     ("motic", |s| scene(s, motic)),
     ("compare", |s| scene(s, compare)),
+    ("compare-x10", |s| scene(s, compare_x10)),
     ("consent", |s| scene(s, consent)),
     ("keys", |s| scene(s, keys)),
     ("alone", |s| scene(s, alone)),
@@ -110,6 +111,13 @@ fn compare(s: &mut App) {
     let stems: Vec<&str> = stems.split(',').map(str::trim).collect();
     // Serial sections aren't registered: fitted, each shows its whole section side by side.
     open(s, &stems, Start::Fit);
+}
+
+/// The compare slides linked at 10x: one magnification, each pane with its own minimap.
+fn compare_x10(s: &mut App) {
+    let stems = std::env::var("WSI_SCENE_COMPARE").unwrap_or_else(|_| "CMU-1,CMU-2,CMU-3".into());
+    let stems: Vec<&str> = stems.split(',').map(str::trim).collect();
+    open(s, &stems, Start::Mag { mag: 10.0, at: at() });
 }
 
 /// An agent asked for a screenshot: the reader is asked first.
