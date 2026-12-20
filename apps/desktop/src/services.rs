@@ -4,11 +4,11 @@
 //! UI thread never opens a file or decodes an image.
 
 use rune::Pixels;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use wsi_slide::{RgbaImage, Slide, TileSource};
+use wsi_slide::{RgbaImage, Slide, TileSource, cache};
 
 pub type Waker = rune::Waker;
 
@@ -76,6 +76,9 @@ impl Registry {
             return Ok(o);
         }
         let slide = Slide::open(path, &self.cache_root).map_err(|e| e.to_string())?;
+        if let Some(c) = slide.cached() {
+            c.record_open();
+        }
         if let Some(w) = self.waker.get() {
             let w = w.clone();
             slide.on_progress(move || w());
@@ -86,6 +89,16 @@ impl Registry {
         let o = g.by_path.entry(path.to_path_buf()).or_insert(opened).clone();
         g.used(path);
         Ok(o)
+    }
+
+    /// The disk-cache entries of the open slides (their folders' names): housekeeping never
+    /// removes these.
+    pub fn cache_keys(&self) -> HashSet<String> {
+        lock(&self.open).by_path.values().filter_map(|o| Some(o.slide.cached()?.cache_dir().file_name()?.to_string_lossy().into_owned())).collect()
+    }
+
+    pub fn cache_root(&self) -> &Path {
+        &self.cache_root
     }
 
     fn touch(&self, path: &Path) -> Option<Arc<Opened>> {
@@ -182,8 +195,9 @@ impl<T: PartialEq> Queue<T> {
 pub enum Landed {
     /// A slide opened for a pane.
     Opened { path: PathBuf, result: Result<Arc<Opened>, String> },
-    /// A thumbnail: `None` while the slide's pyramid isn't built.
-    Thumb { path: PathBuf, result: Result<Option<RgbaImage>, String> },
+    /// A thumbnail: `None` while the slide's pyramid isn't built; with the tissue's bounding
+    /// box in it, as fractions of the slide (see [`wsi_render::tissue`]).
+    Thumb { path: PathBuf, result: Result<Option<RgbaImage>, String>, tissue: Option<[f64; 4]> },
     /// A slide's label and macro images, for the info panel.
     Associated { path: PathBuf, images: Vec<(String, RgbaImage)> },
     /// A pyramid build finished (or failed).
@@ -191,6 +205,8 @@ pub enum Landed {
     /// A view exported as PNG (or not).
     /// `quiet`: asked for by an agent, which hears the result itself.
     Exported { path: PathBuf, result: Result<(), String>, quiet: bool },
+    /// The disk cache was swept: what it holds now, and what went.
+    Swept { summary: cache::Summary, swept: cache::Swept },
 }
 
 #[derive(PartialEq)]
@@ -218,6 +234,9 @@ pub struct Services {
     images: Arc<Queue<Request>>,
     build: Arc<Queue<PathBuf>>,
     building: Arc<Mutex<Option<PathBuf>>>,
+    /// Disk-cache housekeeping, one job at a time: a sweep at start and after each build, and
+    /// claiming old entries for a library's slides when it opens.
+    sweep: Arc<Queue<CacheJob>>,
     cancel: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
@@ -229,6 +248,7 @@ impl Services {
         let images: Arc<Queue<Request>> = Queue::new();
         let build: Arc<Queue<PathBuf>> = Queue::new();
         let building = Arc::new(Mutex::new(None));
+        let sweep: Arc<Queue<CacheJob>> = Queue::new();
         let cancel = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
         // One opener, two image workers (thumbnails are a few milliseconds of I/O and resampling
@@ -238,7 +258,32 @@ impl Services {
             threads.push(spawn(&format!("wsi-images-{i}"), images.clone(), registry.clone(), inbox.clone()));
         }
         {
-            let (build, registry, inbox, building, cancel) = (build.clone(), registry.clone(), inbox.clone(), building.clone(), cancel.clone());
+            let (queue, registry, inbox) = (sweep.clone(), registry.clone(), inbox.clone());
+            threads.push(
+                std::thread::Builder::new()
+                    .name("wsi-cache".into())
+                    .spawn(move || {
+                        while let Some(job) = queue.pop() {
+                            let run = || {
+                                if let CacheJob::Adopt(slides) = &job {
+                                    cache::adopt(registry.cache_root(), slides, false);
+                                }
+                                sweep_cache(&registry)
+                            };
+                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+                                Ok(Ok(l)) => inbox.push(l),
+                                Ok(Err(e)) => eprintln!("eosin: cache housekeeping: {e}"),
+                                Err(_) => eprintln!("eosin: cache housekeeping panicked"),
+                            }
+                        }
+                    })
+                    .expect("spawn the cache thread"),
+            );
+        }
+        // Housekeeping once at start, off the UI thread.
+        sweep.push(CacheJob::Sweep, false);
+        {
+            let (build, registry, inbox, building, cancel, sweep) = (build.clone(), registry.clone(), inbox.clone(), building.clone(), cancel.clone(), sweep.clone());
             threads.push(
                 std::thread::Builder::new()
                     .name("wsi-build".into())
@@ -258,13 +303,28 @@ impl Services {
                             if result.as_ref().is_err_and(|e| e.is_empty()) {
                                 continue;
                             }
+                            // The cache grew: keep it within its budget.
+                            if result.is_ok() {
+                                sweep.push(CacheJob::Sweep, false);
+                            }
                             inbox.push(Landed::Built { path, result });
                         }
                     })
                     .expect("spawn the build thread"),
             );
         }
-        Services { registry, inbox, open, images, build, building, cancel, threads }
+        Services { registry, inbox, open, images, build, building, sweep, cancel, threads }
+    }
+
+    /// Sweeps the disk cache again (in the background).
+    pub fn sweep_cache(&self) {
+        self.sweep.push(CacheJob::Sweep, false);
+    }
+
+    /// Claims old cache entries for `slides` (a library just opened), then sweeps; in the
+    /// background. No slide is opened.
+    pub fn adopt_cache(&self, slides: Vec<PathBuf>) {
+        self.sweep.push(CacheJob::Adopt(slides), false);
     }
 
     pub fn set_waker(&self, w: Waker) {
@@ -314,6 +374,28 @@ fn spawn(name: &str, queue: Arc<Queue<Request>>, registry: Arc<Registry>, inbox:
         .expect("spawn a service thread")
 }
 
+/// Work for the disk-cache thread (a job already waiting isn't queued twice).
+#[derive(PartialEq)]
+enum CacheJob {
+    Sweep,
+    /// Claim old entries for these slides ([`cache::adopt`]), then sweep.
+    Adopt(Vec<PathBuf>),
+}
+
+/// One housekeeping pass over the disk cache with the standard policy (orphans, unused entries,
+/// the budget), never touching a slide open here.
+fn sweep_cache(registry: &Registry) -> std::io::Result<Landed> {
+    let root = registry.cache_root();
+    let protected = registry.cache_keys();
+    let entries = cache::scan(root)?;
+    let policy = cache::Policy::standard(root);
+    let plan = cache::plan(&entries, &policy, cache::now(), &protected);
+    let swept = cache::remove(&entries, &plan);
+    let budget = policy.max_bytes.unwrap_or(cache::DEFAULT_MAX_BYTES);
+    let summary = cache::summarize(&cache::scan(root)?, budget);
+    Ok(Landed::Swept { summary, swept })
+}
+
 fn serve(registry: &Registry, req: Request) -> Option<Landed> {
     Some(match req {
         Request::Open(path) => Landed::Opened { result: registry.open(&path), path },
@@ -324,7 +406,8 @@ fn serve(registry: &Registry, req: Request) -> Option<Landed> {
                 Some(o) => o.slide.thumbnail(THUMB_SIDE).map_err(|e| e.to_string()),
                 None => Slide::open(&path, &registry.cache_root).map_err(|e| e.to_string()).and_then(|s| s.thumbnail(THUMB_SIDE).map_err(|e| e.to_string())),
             };
-            Landed::Thumb { path, result }
+            let tissue = result.as_ref().ok().and_then(Option::as_ref).and_then(|img| wsi_render::tissue::tissue_box(&img.data, img.width, img.height));
+            Landed::Thumb { path, result, tissue }
         }
         Request::Associated(path) => {
             let o = registry.open(&path).ok()?;
@@ -347,6 +430,7 @@ impl Drop for Services {
         self.open.close();
         self.images.close();
         self.build.close();
+        self.sweep.close();
         for t in self.threads.drain(..) {
             let _ = t.join();
         }

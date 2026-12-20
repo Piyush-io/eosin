@@ -32,6 +32,9 @@ enum Command {
     Region(RegionArgs),
     /// Builds the pyramid cache for every slide in a folder (and its case subfolders) that needs one.
     BuildCache(BuildArgs),
+    /// The pyramid cache on disk: what it holds, and tidying it.
+    #[command(subcommand)]
+    Cache(CacheCmd),
     /// Sends one command to the running viewer and prints its JSON reply (`eosin ctl help` lists them).
     Ctl {
         /// The command: state, open, zoom, pan, switch, mark, annotate, screenshot, ...
@@ -99,7 +102,72 @@ struct BuildArgs {
     json: bool,
 }
 
+#[derive(Subcommand)]
+enum CacheCmd {
+    /// Size, budget, and per entry: the slide, its size, days since it was opened, and whether the
+    /// slide is gone (orphan), replaced (stale) or its build was interrupted. Changes nothing.
+    Status {
+        /// Machine output (schema wsi.cache/1).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Removes entries. With no rule given: what the viewer's own housekeeping removes (orphans,
+    /// entries unused for 14 days, the least recently opened past the budget). Slides open in a
+    /// running viewer are never removed.
+    Prune {
+        /// Entries whose slide is gone or was replaced, and interrupted builds.
+        #[arg(long)]
+        orphans: bool,
+        /// Entries not opened for longer than this (e.g. 14d, 12h).
+        #[arg(long, value_name = "AGE", value_parser = parse_age)]
+        older_than: Option<std::time::Duration>,
+        /// The least recently opened entries first, until the cache fits (e.g. 2G, 500M).
+        #[arg(long, value_name = "SIZE", value_parser = parse_size)]
+        max_size: Option<u64>,
+        /// Entries no slide has claimed (built before entries kept a record; see `adopt`). Only
+        /// this flag removes them.
+        #[arg(long)]
+        unmatched: bool,
+        /// Say what would go; remove nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine output (schema wsi.cache-prune/1).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Claims entries built before entries kept a record, from the slides in these folders (or
+    /// slide files): an entry built from the very same file gets its record. No slide is opened.
+    Adopt {
+        #[arg(required = true)]
+        folders: Vec<PathBuf>,
+        /// Say what would be claimed; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine output (schema wsi.cache-adopt/1).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Removes every entry, or one slide's. Slides open in a running viewer are kept.
+    Clear {
+        slide: Option<PathBuf>,
+        /// Say what would go; remove nothing.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn parse_age(s: &str) -> Result<std::time::Duration, String> {
+    wsi_slide::cache::parse_age(s)
+}
+
+fn parse_size(s: &str) -> Result<u64, String> {
+    wsi_slide::cache::parse_size(s)
+}
+
 mod agent;
+mod cache_cmd;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -109,6 +177,7 @@ fn main() -> ExitCode {
         Command::Thumb(a) => thumb(&a, &cache),
         Command::Region(a) => region(&a, &cache),
         Command::BuildCache(a) => build_cache(&a, &cache),
+        Command::Cache(c) => cache_command(c, &cache),
         Command::Ctl { cmd, args } => agent::ctl(&cmd, args.as_deref()),
         Command::Mcp => agent::mcp(),
     };
@@ -187,7 +256,10 @@ fn info(a: &InfoArgs, cache: &Path) -> Res {
     println!("  objective    {}", i.objective.map_or("unknown".into(), |o| format!("{o}x (from {})", i.objective_source.map_or("?", |m| m.label()))));
     let assoc: Vec<String> = i.associated.iter().map(|a| format!("{} {}x{}", a.name, a.width, a.height)).collect();
     println!("  associated   {}", if assoc.is_empty() { "none".into() } else { assoc.join(", ") });
-    println!("  stain        {} (block {})", out.name.label(), out.name.block.as_deref().unwrap_or("?"));
+    println!("  stain        {} (block {})", out.name.stain, out.name.block.as_deref().unwrap_or("?"));
+    if let Some(note) = &out.name.note {
+        println!("  note         {note}");
+    }
     if let Some(c) = slide.cached() {
         println!("  pyramid      built in cache: {} ({})", if c.is_complete() { "yes" } else { "no, run build-cache" }, c.cache_dir().display());
     }
@@ -195,6 +267,28 @@ fn info(a: &InfoArgs, cache: &Path) -> Res {
         for (k, v) in &i.properties {
             println!("  {k} = {v}");
         }
+    }
+    Ok(())
+}
+
+fn cache_command(c: CacheCmd, root: &Path) -> Res {
+    let print = |v: &serde_json::Value, json: bool, human: fn(&serde_json::Value)| {
+        if json {
+            println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+        } else {
+            human(v);
+        }
+    };
+    match c {
+        CacheCmd::Status { json } => print(&cache_cmd::status(root)?, json, cache_cmd::print_status),
+        CacheCmd::Prune { orphans, older_than, max_size, unmatched, dry_run, json } => {
+            let a = cache_cmd::PruneArgs { orphans, older_than, max_size, unmatched, dry_run };
+            print(&cache_cmd::prune(root, &a)?, json, cache_cmd::print_prune);
+        }
+        CacheCmd::Adopt { folders, dry_run, json } => {
+            print(&cache_cmd::adopt(root, &folders, dry_run)?, json, cache_cmd::print_adopt);
+        }
+        CacheCmd::Clear { slide, dry_run, json } => print(&cache_cmd::clear(root, slide.as_deref(), dry_run)?, json, cache_cmd::print_prune),
     }
     Ok(())
 }

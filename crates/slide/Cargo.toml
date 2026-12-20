@@ -21,5 +21,13 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 # The cache folder's name: a stable hash of the slide's identity (std's hasher is not stable).
 blake3 = "1"
 serde = { workspace = true }
+# Each cache entry's record (`entry.json`, see cache.rs).
+serde_json = { workspace = true }
+
+# The free space on the cache's disk, for the cache's default budget.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]

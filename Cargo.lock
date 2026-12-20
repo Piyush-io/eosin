@@ -1647,9 +1647,12 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "jpeg-encoder",
+ "libc",
  "openslide-rs",
  "openslide-sys",
  "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
  "wsi-places",
  "zune-core",
  "zune-jpeg",

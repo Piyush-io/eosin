@@ -156,6 +156,9 @@ pub struct App {
     /// The library's selection: case and slide index.
     pub sel: (usize, usize),
     pub thumbs: HashMap<PathBuf, Thumb>,
+    /// Each slide's tissue bounding box (fractions of the slide), from its thumbnail: linked
+    /// panes line up by it.
+    pub tissue: HashMap<PathBuf, [f64; 4]>,
     /// Slides ⌘-picked in the library, to compare.
     pub picked: Vec<PathBuf>,
     /// The info panel's label and macro images, by slide.
@@ -198,6 +201,8 @@ pub struct App {
     pub copilot: crate::copilot::Copilot,
     /// New releases: checked, downloaded and installed on restart (`update`).
     pub updater: crate::update::Updater,
+    /// The disk cache as the last housekeeping sweep left it, and what that sweep removed.
+    pub disk_cache: Option<(wsi_slide::cache::Summary, wsi_slide::cache::Swept)>,
     /// The observation being typed in the Findings panel.
     pub note_draft: rune::TextEdit,
     /// Where an observation being dictated was begun: it is anchored there, not where the
@@ -231,6 +236,7 @@ impl App {
             library_error: None,
             sel: (0, 0),
             thumbs: HashMap::new(),
+            tissue: HashMap::new(),
             picked: Vec::new(),
             associated: HashMap::new(),
             tabs: Vec::new(),
@@ -256,6 +262,7 @@ impl App {
             voice: crate::voice::Voice::default(),
             copilot: crate::copilot::Copilot::from_env(),
             updater: crate::update::Updater::default(),
+            disk_cache: None,
             note_draft: rune::TextEdit::default(),
             dictated_at: None,
             control: crate::services::Inbox::new(),
@@ -293,6 +300,8 @@ impl App {
                     self.thumbs.insert(e.path.clone(), Thumb::Loading);
                     self.services.thumb(&e.path);
                 }
+                // Old cache entries of these slides get their record (in the background).
+                self.services.adopt_cache(lib.slides().map(|e| e.path.clone()).collect());
                 self.library = Some(lib);
                 self.sel = (0, 0);
                 self.front = Front::Library;
@@ -353,6 +362,12 @@ impl App {
         match self.services.registry.get(path) {
             Some(o) => p.slide = Some(o),
             None => self.services.open(path),
+        }
+        // A slide from outside the library (an agent's path) gets its thumbnail too: the minimap
+        // and the tissue box that linked panes line up by come from it.
+        if !self.thumbs.contains_key(path) {
+            self.thumbs.insert(path.to_path_buf(), Thumb::Loading);
+            self.services.thumb(path);
         }
         p
     }
@@ -742,7 +757,56 @@ impl App {
         let f = t.focus;
         if t.linked {
             self.sync_zoom(f);
+            self.align_linked(f);
         }
+    }
+
+    /// Lines the front tab's linked panes up with pane `from` by their tissue: each looks at the
+    /// same place relative to its own slide's tissue box (scanners put the tissue at different
+    /// level-0 offsets). Panes whose tissue box isn't known yet keep their view.
+    pub fn align_linked(&mut self, from: usize) {
+        let scale = self.scale;
+        let Some(t) = self.tabs.get(match self.front {
+            Front::Viewer(i) => i,
+            Front::Library => return,
+        }) else {
+            return;
+        };
+        if !t.linked {
+            return;
+        }
+        let Some(src) = t.panes.get(from) else { return };
+        let (Some(c), Some(size), Some(&src_box)) = (src.camera, src.size(), self.tissue.get(&src.path)) else { return };
+        let moves: Vec<(usize, [f64; 2])> = t
+            .panes
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != from)
+            .filter_map(|(j, p)| {
+                let (to_size, to_box) = (p.size()?, self.tissue.get(&p.path)?);
+                Some((j, wsi_render::tissue::aligned_center(c.center, size, src_box, to_size, *to_box)))
+            })
+            .collect();
+        let Some(t) = self.tab_mut() else { return };
+        for (j, centre) in moves {
+            t.panes[j].center_at(centre, scale);
+        }
+    }
+
+    /// Lines up the front tab's linked panes once all are placed, while none is zoomed in: a
+    /// camera placed, a slide opened or a tissue box landed late never moves a pane the reader
+    /// is working in.
+    fn align_unread(&mut self) {
+        let Some(t) = self.tab() else { return };
+        if t.linked && t.panes.iter().all(Pane::at_overview) {
+            let f = t.focus;
+            self.align_linked(f);
+        }
+    }
+
+    /// Whether `path` is a slide in the front tab.
+    fn on_screen(&self, path: &Path) -> bool {
+        self.tab().is_some_and(|t| t.panes.iter().any(|p| p.path == path))
     }
 
     /// Advances any fling by `dt` seconds; whether one is still going.
@@ -780,10 +844,14 @@ impl App {
             };
         };
         let mut changed = false;
-        let tab = &mut self.tabs[ti];
-        for p in &mut tab.panes {
+        for p in &mut self.tabs[ti].panes {
             changed |= p.place(scale);
         }
+        if changed {
+            // A pane just got its camera: linked panes line up once all have one.
+            self.align_unread();
+        }
+        let tab = &mut self.tabs[ti];
         let mut requests = Vec::new();
         let mut which = Vec::new();
         for (i, p) in tab.panes.iter_mut().enumerate() {
@@ -1050,9 +1118,16 @@ impl App {
                         let f = t.focus;
                         self.refresh();
                         self.sync_zoom(f);
+                        self.align_unread();
                     }
                 }
-                Landed::Thumb { path, result } => {
+                Landed::Thumb { path, result, tissue } => {
+                    if let Some(b) = tissue {
+                        self.tissue.insert(path.clone(), b);
+                        if self.on_screen(&path) {
+                            self.align_unread();
+                        }
+                    }
                     let thumb = match result {
                         Ok(Some(img)) => Thumb::Ready(crate::services::pixels(img)),
                         Ok(None) => {
@@ -1079,6 +1154,7 @@ impl App {
                         Err(e) => self.notify(format!("Couldn't build {}: {e}", path.file_name().map(|f| f.to_string_lossy()).unwrap_or_default())),
                     }
                 }
+                Landed::Swept { summary, swept } => self.disk_cache = Some((summary, swept)),
                 // An agent's export: it hears the result itself.
                 Landed::Exported { quiet: true, .. } => {}
                 Landed::Exported { path, result, .. } => match result {
@@ -1109,7 +1185,7 @@ impl App {
     pub fn settled(&self) -> bool {
         let opening = self.tabs.iter().flat_map(|t| &t.panes).any(|p| p.slide.is_none() && p.error.is_none());
         let thumbs = self.thumbs.values().any(|t| matches!(t, Thumb::Loading));
-        let panes = self.tab().is_none_or(|t| t.panes.iter().all(|p| p.error.is_some() || (p.camera.is_some() && p.plan.sharp)));
+        let panes = self.tab().is_none_or(|t| t.panes.iter().all(Pane::drawn));
         let info = self.panel == Some(Panel::Info) && self.tab().is_some_and(|t| !self.associated.contains_key(&t.focused().path));
         !opening && !thumbs && !info && panes && self.loader.idle()
     }

@@ -96,6 +96,15 @@ pub fn handle(s: &mut App, cmd: Command, tx: &mut Tx) -> bool {
     }
     let reply = match name.as_str() {
         "state" => Some(ok(state(s))),
+        "cache" => {
+            if req.get("sweep").and_then(Value::as_bool) == Some(true) {
+                s.services.sweep_cache();
+            }
+            let r = &s.services.registry;
+            let mut keys: Vec<String> = r.cache_keys().into_iter().collect();
+            keys.sort();
+            Some(ok(json!({ "root": r.cache_root(), "protected": keys, "disk_cache": disk_cache_json(s) })))
+        }
         "library" => Some(match str_arg(&req, "path") {
             Some(p) => {
                 s.open_library(Path::new(&p));
@@ -134,6 +143,7 @@ pub fn handle(s: &mut App, cmd: Command, tx: &mut Tx) -> bool {
         "fit" => Some(match s.tab() {
             Some(_) => {
                 s.fit();
+                s.refresh();
                 ok(json!({}))
             }
             None => err("no viewer tab in front"),
@@ -492,12 +502,17 @@ pub fn answer_waits(s: &mut App, now: f64) {
     }
     let settled = s.settled();
     let state = state(s);
+    let building: Vec<(String, f32)> = s
+        .tab()
+        .map(|t| t.panes.iter().filter_map(|p| Some((p.path.file_name()?.to_string_lossy().into_owned(), p.building()?))).collect())
+        .unwrap_or_default();
+    let note = crate::pane::building_note(&building);
     s.waits.retain(|(due, reply)| {
         if settled {
             let _ = reply.send(ok(json!({ "settled": true, "state": state })));
             false
         } else if now >= *due {
-            let _ = reply.send(ok(json!({ "settled": false, "state": state })));
+            let _ = reply.send(ok(json!({ "settled": false, "building": note, "state": state })));
             false
         } else {
             true
@@ -613,7 +628,8 @@ fn pane_value(s: &App, p: &Pane) -> Value {
     let visible = c.map(|c| c.visible(p.view));
     json!({
         "path": p.path,
-        "stain": entry.map(|e| e.name.label()),
+        "stain": entry.map(|e| &e.name.stain),
+        "note": entry.and_then(|e| e.name.note.as_ref()),
         "case": entry.and_then(|e| e.name.case.clone()),
         "open": p.slide.is_some(),
         "error": p.error,
@@ -628,10 +644,26 @@ fn pane_value(s: &App, p: &Pane) -> Value {
         "tiles_drawn": p.plan.draw.len(),
         "sharp": p.plan.sharp,
         "view": p.view,
-        "building": p.slide.as_ref().and_then(|o| { use wsi_slide::TileSource; o.slide.build_progress() }).map(|b| b.fraction()),
+        "building": p.building(),
         "ruler_um": p.ruler_length().and_then(|(um, _)| um),
         "adjust": adjust_json(s.adjustment(&p.path)),
     })
+}
+
+/// The pyramid cache on disk as the last housekeeping sweep left it (none before the first).
+fn disk_cache_json(s: &App) -> Value {
+    match &s.disk_cache {
+        Some((sum, swept)) => json!({
+            "root": s.services.registry.cache_root(),
+            "entries": sum.entries,
+            "bytes": sum.bytes,
+            "budget": sum.budget,
+            "orphans": sum.orphans,
+            "unmatched": { "entries": sum.unmatched, "bytes": sum.unmatched_bytes },
+            "last_sweep": { "removed": swept.removed, "bytes": swept.bytes },
+        }),
+        None => json!({ "root": s.services.registry.cache_root(), "sweeping": true }),
+    }
 }
 
 pub fn state(s: &App) -> Value {
@@ -646,7 +678,7 @@ pub fn state(s: &App) -> Value {
         "front": match s.front { Front::Library => 0, Front::Viewer(i) => i + 1 },
         "library": s.library.as_ref().map(|l| json!({
             "root": l.root,
-            "cases": l.cases.iter().map(|c| json!({ "name": c.name, "slides": c.slides.iter().map(|e| json!({ "path": e.path, "stain": e.name.label(), "block": e.name.block })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            "cases": l.cases.iter().map(|c| json!({ "name": c.name, "slides": c.slides.iter().map(|e| json!({ "path": e.path, "stain": e.name.stain, "note": e.name.note, "block": e.name.block })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         })),
         "tabs": tabs,
         "settled": s.settled(),
@@ -654,6 +686,7 @@ pub fn state(s: &App) -> Value {
         "color": PALETTE[s.ink.min(PALETTE.len() - 1)].0,
         "cache": { "bytes": st.cache.bytes, "budget": st.cache.budget, "tiles": st.cache.entries, "evicted": st.cache.evicted, "queued": st.queued, "decoding": st.in_flight, "decoded": st.decoded },
         "building": s.services.building(),
+        "disk_cache": disk_cache_json(s),
         "panel": s.panel.map(|p| p.title()),
         "reading": {
             "recording": s.layer.recording(),

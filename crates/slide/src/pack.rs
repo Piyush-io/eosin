@@ -17,8 +17,8 @@ use std::sync::{Mutex, RwLock};
 use std::time::UNIX_EPOCH;
 
 const MAGIC: &[u8; 8] = b"WSIPACK1";
-const PACK: &str = "pyramid.pack";
-const INDEX: &str = "pyramid.idx";
+pub(crate) const PACK: &str = "pyramid.pack";
+pub(crate) const INDEX: &str = "pyramid.idx";
 
 /// The cache folder for all slides: `WSI_CACHE_DIR`, else the app's cache folder.
 pub fn default_cache_root() -> PathBuf {
@@ -70,19 +70,33 @@ pub struct Pack {
     writer: Option<Mutex<(File, u64)>>,
 }
 
+/// An intact index's body (its checksum holds and it starts with [`MAGIC`]), read past the
+/// magic, with the slide file's fingerprint it was built from.
+fn index_header(bytes: &[u8]) -> Option<(Fingerprint, Reader<'_>)> {
+    let (body, sum) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+    if blake3::hash(body).as_bytes() != sum {
+        return None;
+    }
+    let mut r = Reader(body);
+    if r.take(8)? != MAGIC {
+        return None;
+    }
+    let fp = Fingerprint { size: r.u64()?, mtime_secs: r.u64()?, mtime_nanos: r.u32()? };
+    Some((fp, r))
+}
+
+/// What the slide file was when the complete pack in `dir` was built, from its index alone (no
+/// slide is opened); none when there is no intact index.
+pub fn built_from(dir: &Path) -> Option<Fingerprint> {
+    let bytes = fs::read(dir.join(INDEX)).ok()?;
+    index_header(&bytes).map(|(fp, _)| fp)
+}
+
 impl Pack {
     /// The completed pack in `dir`, if its index is intact and matches `fingerprint` and `pyramid`.
     pub fn open(dir: &Path, fingerprint: Fingerprint, pyramid: Pyramid) -> Option<Pack> {
         let bytes = fs::read(dir.join(INDEX)).ok()?;
-        let (body, sum) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
-        if blake3::hash(body).as_bytes() != sum {
-            return None;
-        }
-        let mut r = Reader(body);
-        if r.take(8)? != MAGIC {
-            return None;
-        }
-        let fp = Fingerprint { size: r.u64()?, mtime_secs: r.u64()?, mtime_nanos: r.u32()? };
+        let (fp, mut r) = index_header(&bytes)?;
         let (w, h, first, levels) = (r.u64()?, r.u64()?, r.u8()?, r.u8()?);
         if fp != fingerprint || w != pyramid.width || h != pyramid.height || levels != pyramid.levels || first >= levels {
             return None;

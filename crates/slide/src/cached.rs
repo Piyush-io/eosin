@@ -56,6 +56,11 @@ impl CachedSource {
         let dir = cache_dir_for(cache_root, &path);
         let pyramid = base.info().pyramid;
         let pack = Pack::open(&dir, fingerprint, pyramid).filter(|p| p.first_level() == FIRST_CACHED_LEVEL).map(Arc::new);
+        // A pack that doesn't match (the slide was replaced, or the index is damaged) is dropped
+        // now, so the cache never holds two pyramids of one slide; the build starts from nothing.
+        if pack.is_none() {
+            crate::cache::drop_pack(&dir);
+        }
         let complete = pack.is_some();
         let level = pyramid.level_fitting(OVERVIEW_SIDE).max(FIRST_CACHED_LEVEL);
         Ok(Self {
@@ -80,6 +85,16 @@ impl CachedSource {
 
     pub fn cache_dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Records that a viewer opened the slide (for the cache's least-recently-used order). Does
+    /// file I/O: call it off the UI thread.
+    pub fn record_open(&self) {
+        if self.is_complete()
+            && let Err(e) = crate::cache::record_open(&self.dir, &self.base.info().path, self.fingerprint)
+        {
+            eprintln!("eosin: couldn't record a cache use in {}: {e}", self.dir.display());
+        }
     }
 
     /// Why the last build failed, if it did.

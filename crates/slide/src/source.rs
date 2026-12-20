@@ -91,8 +91,22 @@ pub struct BuildProgress {
 }
 
 impl BuildProgress {
+    /// The share done, 0..=1. A build that hasn't counted its work yet (queued behind another,
+    /// `total` 0) is at 0: the pyramid is still missing.
     pub fn fraction(&self) -> f32 {
-        if self.total == 0 { 1.0 } else { (self.done as f64 / self.total as f64) as f32 }
+        if self.total == 0 { 0.0 } else { (self.done as f64 / self.total as f64) as f32 }
+    }
+}
+
+#[cfg(test)]
+mod build_progress_tests {
+    use super::BuildProgress;
+
+    #[test]
+    fn a_queued_build_is_at_zero_not_done() {
+        assert_eq!(BuildProgress { done: 0, total: 0 }.fraction(), 0.0);
+        assert_eq!(BuildProgress { done: 25, total: 100 }.fraction(), 0.25);
+        assert_eq!(BuildProgress { done: 100, total: 100 }.fraction(), 1.0);
     }
 }
 

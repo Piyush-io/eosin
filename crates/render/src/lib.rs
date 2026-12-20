@@ -7,6 +7,7 @@ pub mod cache;
 pub mod export;
 pub mod loader;
 pub mod plan;
+pub mod tissue;
 pub mod viewport;
 
 pub use adjust::Adjust;

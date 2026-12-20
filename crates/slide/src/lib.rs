@@ -5,6 +5,7 @@
 //! all go through [`TileSource`].
 
 pub mod builder;
+pub mod cache;
 pub mod cached;
 pub mod image;
 pub mod jpeg;
@@ -17,7 +18,7 @@ pub mod source;
 pub use builder::{BuildError, BuildReport};
 pub use cached::CachedSource;
 pub use image::RgbaImage;
-pub use pack::default_cache_root;
+pub use pack::{cache_dir_for, default_cache_root};
 pub use pyramid::{Pyramid, TILE, TileCoord};
 pub use slide::Slide;
 pub use source::{AssociatedImage, BuildProgress, MetaSource, NativeLevel, SlideError, SlideInfo, TileError, TileSource};

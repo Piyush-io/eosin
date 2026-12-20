@@ -38,9 +38,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("answer", "Answer question {id}: {id, text, sources?: [{finding: id} | {observation: id} | {step: \"s3\"} | {region: [x0, y0, x1, y1], label?}, each with slide?]}."),
     ("screenshot", "Capture the window as shown (chips, marks and all) to a PNG: {path}."),
     ("export", "Render a pane's view without chrome to a PNG at screen resolution: {path, pane?}."),
-    ("wait", "Reply once every tile on screen is drawn and nothing is loading: {timeout_ms?}."),
+    ("wait", "Reply once every tile on screen is drawn and nothing is loading: {timeout_ms?}. A single-level slide opened for the first time builds its zoomed-out levels (each pane's `building` is the fraction done); until then `wait` answers settled false with a `building` note."),
     ("show", "Bring a tab to the front: {tab} (0 is the library)."),
     ("close", "Close a viewer tab: {tab?} (the front one by default)."),
+    ("cache", "The pyramid cache on disk: its folder, the entries open here (never removed) and its size; {sweep?: true} tidies it now."),
     ("quit", "Quit the viewer."),
 ];
 

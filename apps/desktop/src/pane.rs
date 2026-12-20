@@ -118,22 +118,43 @@ impl Pane {
 
     /// Places the camera if it can (a slide and a size) and hasn't been.
     pub fn place(&mut self, scale: f64) -> bool {
-        if self.camera.is_some() || self.view[0] < 1.0 || self.view[1] < 1.0 {
+        let (size, objective) = (self.size(), self.objective());
+        self.place_for(size, objective, scale)
+    }
+
+    /// [`Pane::place`] for a slide of `size` scanned at `objective`.
+    fn place_for(&mut self, size: Option<(u64, u64)>, objective: Option<f64>, scale: f64) -> bool {
+        if self.camera.is_some() || !self.laid_out() {
             return false;
         }
-        let Some(size) = self.size() else { return false };
+        let Some(size) = size else { return false };
+        let objective = objective.unwrap_or(40.0);
         let mut cam = match self.start {
             Start::Fit => Camera::fit(size, self.view, 0.94),
-            Start::Mag { mag, at } => {
-                let objective = self.objective().unwrap_or(40.0);
-                Camera { center: [size.0 as f64 * at[0], size.1 as f64 * at[1]], zoom: zoom_for_magnification(mag, scale, objective) }
-            }
-            Start::Point { mag, center } => Camera { center, zoom: zoom_for_magnification(mag, scale, self.objective().unwrap_or(40.0)) },
+            Start::Mag { mag, at } => Camera { center: [size.0 as f64 * at[0], size.1 as f64 * at[1]], zoom: zoom_for_magnification(mag, scale, objective) },
+            Start::Point { mag, center } => Camera { center, zoom: zoom_for_magnification(mag, scale, objective) },
             Start::Camera(c) => c,
         };
         cam.clamp(size, self.view, scale, [self.view[0] * 0.5, self.view[1] * 0.5]);
         self.camera = Some(cam);
         true
+    }
+
+    /// How far the slide's pyramid build has got (0..=1); none when it has none to build.
+    pub fn building(&self) -> Option<f32> {
+        use wsi_slide::TileSource;
+        self.slide.as_ref()?.slide.build_progress().map(|b| b.fraction())
+    }
+
+    /// The pane shows all it can: it failed, or it is placed, sharp, and its slide has no
+    /// pyramid still to build (until then its zoomed-out levels are blank or partial).
+    pub fn drawn(&self) -> bool {
+        self.error.is_some() || is_drawn(self.camera.is_some(), self.plan.sharp, self.building().is_some())
+    }
+
+    /// The pane has a size on screen: a camera can be placed against it.
+    pub fn laid_out(&self) -> bool {
+        self.view[0] >= 1.0 && self.view[1] >= 1.0
     }
 
     /// Pans by `delta` view points.
@@ -155,6 +176,14 @@ impl Pane {
         c.zoom / before
     }
 
+    /// Looks at slide point `centre` (level-0 pixels), at the same zoom.
+    pub fn center_at(&mut self, centre: [f64; 2], scale: f64) {
+        let Some(size) = self.size() else { return };
+        let Some(c) = &mut self.camera else { return };
+        c.center = centre;
+        c.clamp(size, self.view, scale, [self.view[0] * 0.5, self.view[1] * 0.5]);
+    }
+
     /// Sets the zoom outright, about the view's centre.
     pub fn set_zoom(&mut self, zoom: f64, scale: f64) {
         if let Some(c) = &self.camera {
@@ -164,12 +193,24 @@ impl Pane {
         }
     }
 
+    /// Fits the whole slide. A pane that has no size yet (a tab just opened, panes just added) or
+    /// no slide yet keeps the request and fits when it is placed: a camera fitted to a zero view
+    /// has a zero zoom, which no later layout repairs.
     pub fn fit(&mut self, scale: f64) {
-        if let Some(size) = self.size() {
-            let mut c = Camera::fit(size, self.view, 0.94);
-            c.clamp(size, self.view, scale, [self.view[0] * 0.5, self.view[1] * 0.5]);
-            self.camera = Some(c);
-        }
+        let (size, objective) = (self.size(), self.objective());
+        self.fit_for(size, objective, scale);
+    }
+
+    fn fit_for(&mut self, size: Option<(u64, u64)>, objective: Option<f64>, scale: f64) {
+        self.start = Start::Fit;
+        self.camera = None;
+        self.place_for(size, objective, scale);
+    }
+
+    /// The pane is placed and not zoomed in past its fit: nobody is reading a detail in it.
+    pub fn at_overview(&self) -> bool {
+        let (Some(c), Some(size)) = (self.camera, self.size()) else { return false };
+        c.zoom <= Camera::fit(size, self.view, 1.0).zoom * 1.05
     }
 
     /// The whole slide is in view (to within 2% of its size each way): it's fitted, or smaller.
@@ -228,6 +269,24 @@ impl Opened {
         use wsi_slide::TileSource;
         self.slide.info()
     }
+}
+
+/// A pane is drawn once it is placed and sharp, and its slide has no pyramid still building.
+fn is_drawn(placed: bool, sharp: bool, building: bool) -> bool {
+    placed && sharp && !building
+}
+
+/// What a `wait` tells an agent about slides on screen whose pyramid is still building, as
+/// `(file name, fraction)`: their zoomed-out levels are blank or partial until it ends.
+pub fn building_note(building: &[(String, f32)]) -> Option<String> {
+    if building.is_empty() {
+        return None;
+    }
+    let each: Vec<String> = building.iter().map(|(name, f)| format!("{name} {:.0}%", f * 100.0)).collect();
+    Some(format!(
+        "building the zoomed-out levels of {} (first open of a single-level slide); full resolution is readable now, wait again for the overview",
+        each.join(", ")
+    ))
 }
 
 /// Whether a view's visible rectangle (`[x0, y0, x1, y1]`, slide points) takes in all of a slide
@@ -328,6 +387,47 @@ mod tests {
         assert_eq!(format_mag(2.5), "2.5x");
         assert_eq!(format_mag(5.0), "5x");
         assert_eq!(format_mag(0.61), "0.6x");
+    }
+
+    #[test]
+    fn a_fit_before_layout_waits_for_the_panes_size() {
+        // A two-pane tab just opened: the panes have no size yet when `fit` arrives.
+        let size = Some((100_000, 50_000));
+        let mut p = Pane::new(1, PathBuf::from("a.tiff"), Start::Mag { mag: 20.0, at: [0.5, 0.5] });
+        p.fit_for(size, Some(20.0), 2.0);
+        assert_eq!(p.camera, None, "no camera may be fitted to a zero-size view");
+        assert_eq!(p.start, Start::Fit);
+
+        p.view = [800.0, 600.0];
+        assert!(p.place_for(size, Some(20.0), 2.0));
+        let c = p.camera.unwrap();
+        assert!((c.zoom - 800.0 / 100_000.0 * 0.94).abs() < 1e-12, "fitted to the laid-out view, got zoom {}", c.zoom);
+        let v = c.visible(p.view);
+        assert!(v.iter().all(|x| x.is_finite()));
+        assert!(covers(v, (100_000, 50_000)));
+    }
+
+    #[test]
+    fn a_fit_after_layout_fits_at_once() {
+        let size = Some((100_000, 50_000));
+        let mut p = Pane::new(1, PathBuf::from("a.tiff"), Start::Fit);
+        p.view = [800.0, 600.0];
+        p.camera = Some(Camera { center: [10.0, 10.0], zoom: 1.0 });
+        p.fit_for(size, Some(20.0), 2.0);
+        let c = p.camera.unwrap();
+        assert_eq!(c.center, [50_000.0, 25_000.0]);
+        assert!(covers(c.visible(p.view), (100_000, 50_000)));
+    }
+
+    #[test]
+    fn a_slide_still_building_is_not_drawn_and_says_so() {
+        assert!(is_drawn(true, true, false));
+        assert!(!is_drawn(true, true, true), "a pyramid still building leaves the overview blank");
+        assert!(!is_drawn(false, true, false));
+        assert_eq!(building_note(&[]), None);
+        let note = building_note(&[("AB-1007-25.tiff".into(), 0.42)]).unwrap();
+        assert!(note.contains("AB-1007-25.tiff 42%"), "{note}");
+        assert!(note.contains("wait again"), "{note}");
     }
 
     #[test]

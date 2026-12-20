@@ -159,6 +159,11 @@ impl CachedSource {
             }
         }
         pack.finish().map_err(|e| fail(&pack, BuildError::Failed(format!("couldn't save the cache: {e}"))))?;
+        // The entry's record: what it was built from, for housekeeping. The pack is usable
+        // without it, so a failure here doesn't fail the build.
+        if let Err(e) = crate::cache::record_built(&self.dir, &self.info().path, self.fingerprint) {
+            eprintln!("eosin: couldn't record the cache entry in {}: {e}", self.dir.display());
+        }
         let tiles: u64 = (first..p.levels).map(|k| p.tile_count(k)).sum();
         let disk_bytes = pack.disk_bytes();
         // Serve from the finished pack (renamed into place; the open handle follows it).

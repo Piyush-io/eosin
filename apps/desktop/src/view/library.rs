@@ -53,6 +53,23 @@ fn cases(s: &App, k: &Kit) -> El {
         .gap(2.0)
         .child(row().h(TOOLBAR_H).px(10.0).items_center().child(text(root).font(k.ty.small_medium).color(c.text_faint).truncate()))
         .child(col().key("cases-list").w_full().grow(1.0).min_h(0.0).gap(2.0).scroll(ScrollSpec::default()).children(rows))
+        .children(cache_line(s, k))
+}
+
+/// The pyramid cache's size against its budget, at the foot of the case list; once housekeeping
+/// has looked, and only when there is a cache.
+fn cache_line(s: &App, k: &Kit) -> Option<El> {
+    let (sum, _) = s.disk_cache.as_ref()?;
+    if sum.entries == 0 {
+        return None;
+    }
+    let line = format!("Cache {} of {}", wsi_slide::cache::show_size(sum.bytes), wsi_slide::cache::show_size(sum.budget));
+    let help = format!(
+        "Zoomed-out views built for {} single-resolution scans. Views of slides that are gone, unused for {} days, or past the budget are removed. `eosin cache` shows and tidies them.",
+        sum.entries,
+        wsi_slide::cache::max_age().as_secs() / 86_400
+    );
+    Some(row().key("cache-line").h(TOOLBAR_H).px(10.0).items_center().child(theme::tnum(text(line).font(k.ty.small).color(k.c.text_faint)).truncate()).help(help))
 }
 
 fn case_view(s: &App, k: &Kit) -> El {

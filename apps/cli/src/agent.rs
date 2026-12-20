@@ -4,9 +4,11 @@
 
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use crate::cache_cmd;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use wsi_control::{COMMANDS, ClientError, offered, request};
+use wsi_slide::cache;
 
 /// The longest a command may take (a `wait`, an export of a big view).
 const TIMEOUT: Duration = Duration::from_secs(600);
@@ -74,7 +76,43 @@ fn all_tools() -> Vec<Value> {
         t("ask_question", "Put a question about the case in front into the viewer's Ask panel (as if the pathologist asked).", json!({ "text": { "type": "string" } }), &["text"]),
         t("next_question", "Be the viewer's case assistant: get the pathologist's question waiting in the Ask panel, or wait up to wait_ms for the next. It comes with the case's context (slides, findings, observations, the read so far; no pixels). Answer with answer_question.", json!({ "wait_ms": { "type": "integer", "description": "how long to wait for a question (default 0, at most 300000)" } }), &[]),
         t("answer_question", "Answer the question with that id. Keep it short and clinical. Sources point to what the answer rests on, and the pathologist can press them to go there: {finding: id}, {observation: id}, {step: 's3'} or {region: [x0, y0, x1, y1], label}, each with an optional slide (name or path). Decision support only: never state a final diagnosis.", json!({ "id": { "type": "integer" }, "text": { "type": "string" }, "sources": { "type": "array", "items": { "type": "object" } } }), &["id", "text"]),
+        t("cache_status", "The pyramid cache on disk: total size, budget, and per entry its slide, size, days since opened and state (fresh, orphan = slide gone, stale = slide replaced, offline = on an unplugged disk, interrupted, building, unmatched = built before entries kept a record and claimed by no slide since). Changes nothing; works without the viewer.", json!({}), &[]),
+        t("cache_prune", "Remove pyramid-cache entries. With no rule: the viewer's own housekeeping (orphans, unused 14 days, least recently opened past the budget). Unmatched entries go only with unmatched: true. Slides open in a running viewer are never removed.", json!({ "orphans": { "type": "boolean", "description": "entries whose slide is gone or replaced, and interrupted builds" }, "older_than": { "type": "string", "description": "not opened for longer than this, e.g. 14d, 12h" }, "max_size": { "type": "string", "description": "least recently opened first until the cache fits, e.g. 2G" }, "unmatched": { "type": "boolean", "description": "entries no slide has claimed (see cache_adopt)" }, "dry_run": { "type": "boolean", "description": "say what would go, remove nothing" } }), &[]),
+        t("cache_adopt", "Claim pyramid-cache entries built before entries kept a record, from the slides in these folders (or slide files): an entry built from the very same file (path, size, time) gets its record. No slide is opened. Run it before pruning unmatched entries.", json!({ "folders": { "type": "array", "items": { "type": "string" } }, "dry_run": { "type": "boolean", "description": "say what would be claimed, write nothing" } }), &["folders"]),
+        t("cache_clear", "Remove every pyramid-cache entry, or one slide's (path). Slides open in a running viewer are kept.", json!({ "slide": { "type": "string" }, "dry_run": { "type": "boolean" } }), &[]),
     ]
+}
+
+/// Tools this process answers itself, without the viewer.
+const LOCAL: [&str; 5] = ["launch_viewer", "cache_status", "cache_prune", "cache_clear", "cache_adopt"];
+
+fn local(tool: &str, args: &Value) -> Result<Value, String> {
+    let root = wsi_slide::default_cache_root();
+    let s = |k: &str| args.get(k).and_then(Value::as_str);
+    let flag = |k: &str| args.get(k).and_then(Value::as_bool).unwrap_or(false);
+    match tool {
+        "launch_viewer" => launch(s("library")),
+        "cache_status" => cache_cmd::status(&root),
+        "cache_prune" => {
+            let a = cache_cmd::PruneArgs {
+                orphans: flag("orphans"),
+                older_than: s("older_than").map(cache::parse_age).transpose()?,
+                max_size: s("max_size").map(cache::parse_size).transpose()?,
+                unmatched: flag("unmatched"),
+                dry_run: flag("dry_run"),
+            };
+            cache_cmd::prune(&root, &a)
+        }
+        "cache_clear" => cache_cmd::clear(&root, s("slide").map(Path::new), flag("dry_run")),
+        "cache_adopt" => {
+            let folders: Vec<PathBuf> = args.get("folders").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect();
+            if folders.is_empty() {
+                return Err("cache_adopt needs folders: [path, ..]".into());
+            }
+            cache_cmd::adopt(&root, &folders, flag("dry_run"))
+        }
+        _ => Err(format!("no tool {tool}")),
+    }
 }
 
 /// The viewer command a tool maps to, and its arguments.
@@ -165,8 +203,8 @@ fn text_result(v: &Value, error: bool) -> Value {
 }
 
 fn call(tool: &str, args: &Value) -> Value {
-    if tool == "launch_viewer" {
-        return match launch(args.get("library").and_then(Value::as_str)) {
+    if LOCAL.contains(&tool) {
+        return match local(tool, args) {
             Ok(v) => text_result(&v, false),
             Err(e) => text_result(&json!({ "error": e }), true),
         };
@@ -289,7 +327,8 @@ mod tests {
         let known: Vec<&str> = COMMANDS.iter().map(|c| c.0).collect();
         for t in all_tools() {
             let name = t["name"].as_str().unwrap();
-            if name == "launch_viewer" {
+            if LOCAL.contains(&name) {
+                assert!(command(name, &json!({})).is_none(), "{name} is answered here, not by the viewer");
                 continue;
             }
             let req = command(name, &json!({})).unwrap_or_else(|| panic!("{name} maps to nothing"));

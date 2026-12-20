@@ -8,7 +8,13 @@
 //! - `ab-1001-25-a-cd20` spells the block as its own token;
 //! - `ab-1002-25-ms10-p53` has a multi-letter block, MS10;
 //! - `AB-1001-25A-C-Ki67` is a stain on blocks A and C;
-//! - `AB-1003-25C-AMACR-RPT` and `ab-1002-25-ms10-p16 new` are a repeat and a re-cut.
+//! - `AB-1003-25C-AMACR-RPT` and `ab-1002-25-ms10-p16 new` are a repeat and a re-cut;
+//! - `AB-1005-25A-ER-RESCAN` is a rescan, `AB-1006-25-LMO-2-RPT-2` the second repeat of LMO-2,
+//!   and `AB-1006-25-CD23RPT` a repeat with the note glued on.
+//!
+//! The stain keeps the vendor's spelling and case. Only known markers (`Ki67`, `p53`) take their
+//! usual spelling, and a short abbreviation typed in lower case is read in capitals (`cd20` is
+//! CD20); a stain name is never title-cased.
 
 use serde::Serialize;
 
@@ -25,7 +31,7 @@ pub struct SlideName {
     pub block: Option<String>,
     /// The stain (`BCL-6`, `CD20`, `Ki67`), [`HE`] when there is none.
     pub stain: String,
-    /// A note after the stain: `repeat`, `new`.
+    /// A note after the stain, never part of it: `repeat`, `repeat 2`, `rescan`, `new`.
     pub note: Option<String>,
 }
 
@@ -58,13 +64,30 @@ const CANONICAL: &[(&str, &str)] = &[
     ("vimentin", "Vimentin"),
     ("calretinin", "Calretinin"),
     ("gata3", "GATA3"),
+    // SATB2, also with the space a scanner operator sometimes types into it.
+    ("satb2", "SATB2"),
+    ("sat b2", "SATB2"),
+    ("heppar-1", "HepPar-1"),
+    ("heppar1", "HepPar-1"),
+    ("hep par-1", "HepPar-1"),
     ("he", HE),
     ("h&e", HE),
     ("hande", HE),
 ];
 
 /// Suffixes that qualify a stain rather than name it.
-const NOTES: &[(&str, &str)] = &[("rpt", "repeat"), ("repeat", "repeat"), ("new", "new"), ("recut", "recut"), ("redo", "redo")];
+const NOTES: &[(&str, &str)] = &[
+    ("rpt", "repeat"),
+    ("repeat", "repeat"),
+    ("rescan", "rescan"),
+    ("new", "new"),
+    ("recut", "recut"),
+    ("redo", "redo"),
+];
+
+/// Notes a scanner operator glues onto the stain without a dash (`CD23RPT`). Only these: a
+/// shorter note word (`new`) could end a real marker's name.
+const GLUED: &[&str] = &["rpt", "rescan"];
 
 /// Reads a file stem (no extension).
 pub fn parse(stem: &str) -> SlideName {
@@ -127,23 +150,51 @@ fn is_block(t: &str) -> bool {
 
 fn stain_and_note(tokens: &[&str]) -> (String, Option<String>) {
     let mut tokens: Vec<&str> = tokens.to_vec();
-    let mut note = None;
-    // A note as the last token (`-RPT`) or the last word of it (`p16 new`).
-    if let Some(last) = tokens.last().copied() {
-        if let Some(n) = note_word(last) {
-            note = Some(n.to_string());
-            tokens.pop();
-        } else if let Some((head, tail)) = last.rsplit_once(' ')
-            && let Some(n) = note_word(tail)
-        {
-            note = Some(n.to_string());
-            *tokens.last_mut().unwrap() = head.trim();
-        }
-    }
+    let note = take_note(&mut tokens);
     if tokens.is_empty() {
         return (HE.into(), note);
     }
     (tidy_stain(&tokens), note)
+}
+
+/// Takes a note off the end of the stain's tokens:
+/// - a note token, with a count after it or glued on (`-RPT`, `-RPT-2`, `-RPT2`, `-RESCAN`);
+/// - a note glued to the stain (`-CD23RPT`);
+/// - a note as the last word of a token (`p16 new`).
+///
+/// A number after a stain is part of its name (`LMO-2`, `WT-1`) unless a note comes before it.
+fn take_note(tokens: &mut Vec<&str>) -> Option<String> {
+    let last = *tokens.last()?;
+    // `RPT-2`: a count after a note.
+    if last.chars().all(|c| c.is_ascii_digit())
+        && tokens.len() >= 2
+        && let Some(n) = note_word(tokens[tokens.len() - 2])
+    {
+        tokens.truncate(tokens.len() - 2);
+        return Some(format!("{n} {last}"));
+    }
+    // `RPT` or `RPT2`.
+    let word = last.trim_end_matches(|c: char| c.is_ascii_digit());
+    if let Some(n) = note_word(word) {
+        let count = &last[word.len()..];
+        tokens.pop();
+        return Some(if count.is_empty() { n.to_string() } else { format!("{n} {count}") });
+    }
+    // `CD23RPT`: the stain, then the note with no dash.
+    let lower = last.to_ascii_lowercase();
+    if let Some(glued) = GLUED.iter().find(|g| lower.len() >= g.len() + 2 && lower.ends_with(**g)) {
+        let n = note_word(glued).expect("every glued note is a note");
+        *tokens.last_mut().unwrap() = &last[..last.len() - glued.len()];
+        return Some(n.to_string());
+    }
+    // `p16 new`.
+    if let Some((head, tail)) = last.rsplit_once(' ')
+        && let Some(n) = note_word(tail)
+    {
+        *tokens.last_mut().unwrap() = head.trim();
+        return Some(n.to_string());
+    }
+    None
 }
 
 fn note_word(w: &str) -> Option<&'static str> {
@@ -156,15 +207,11 @@ fn tidy_stain(tokens: &[&str]) -> String {
     if let Some((_, c)) = CANONICAL.iter().find(|(k, _)| *k == lower) {
         return (*c).to_string();
     }
-    let typed_in_one_case = joined == lower || joined == joined.to_ascii_uppercase();
-    if typed_in_one_case && joined.chars().filter(|c| c.is_ascii_alphabetic()).count() <= 6 {
-        // An abbreviation: CD20, ER, BCL-6, PAX 5, WT-1, S-C.
+    if joined == lower && joined.chars().filter(|c| c.is_ascii_alphabetic()).count() <= 6 {
+        // An abbreviation typed in lower case: cd20 -> CD20, wt-1 -> WT-1, s-c -> S-C.
         joined.to_ascii_uppercase()
-    } else if typed_in_one_case {
-        // A word typed all lower or upper case: capitalise it (SYNAPTOPHYSIN -> Synaptophysin).
-        let mut c = lower.chars();
-        c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
     } else {
+        // As the vendor typed it: ER, HMWCK, Pax 5, CALRETININ-X.
         joined
     }
 }
@@ -224,6 +271,55 @@ mod tests {
         assert_eq!(p("AB-1001-25C-CD-21").2, "CD-21");
         assert_eq!(p("AB-1003-25C-HMWCK").2, "HMWCK");
         assert_eq!(p("AB-1003-25C-P63").2, "p63");
+    }
+
+    #[test]
+    fn a_rescan_is_a_note_not_part_of_the_stain() {
+        assert_eq!(p("AB-1005-25A-ER-RESCAN"), (s("AB-1005"), s("A"), "ER".into(), s("rescan")));
+        assert_eq!(parse("AB-1005-25A-ER-RESCAN").label(), "ER (rescan)");
+        assert_eq!(p("ab-1005-25a-er-rescan"), (s("AB-1005"), s("A"), "ER".into(), s("rescan")));
+        assert_eq!(p("AB-1005-25A-RESCAN"), (s("AB-1005"), s("A"), HE.into(), s("rescan")));
+    }
+
+    #[test]
+    fn repeats_with_a_count_or_glued_on() {
+        assert_eq!(p("AB-1006-25-LMO-2-RPT-2"), (s("AB-1006"), None, "LMO-2".into(), s("repeat 2")));
+        assert_eq!(p("AB-1006-25-CD23RPT"), (s("AB-1006"), None, "CD23".into(), s("repeat")));
+        assert_eq!(p("AB-1006-25B-CD10-RPT2"), (s("AB-1006"), s("B"), "CD10".into(), s("repeat 2")));
+        assert_eq!(p("AB-1006-25B-BCL-6-RPT"), (s("AB-1006"), s("B"), "BCL-6".into(), s("repeat")));
+    }
+
+    #[test]
+    fn numbers_in_real_stain_names_stay() {
+        assert_eq!(p("AB-1006-25-LMO-2"), (s("AB-1006"), None, "LMO-2".into(), None));
+        assert_eq!(p("AB-1001-25C-CD-21"), (s("AB-1001"), s("C"), "CD-21".into(), None));
+        assert_eq!(p("AB-1001-25C-BCL-6"), (s("AB-1001"), s("C"), "BCL-6".into(), None));
+        assert_eq!(p("AB-1001-25C-MUM-1"), (s("AB-1001"), s("C"), "MUM-1".into(), None));
+        assert_eq!(p("ab-1002-25-ms10-wt-1"), (s("AB-1002"), s("MS10"), "WT-1".into(), None));
+    }
+
+    #[test]
+    fn stains_keep_the_vendors_case() {
+        // Never title-cased: an upper-case name stays upper case, a mixed one stays as typed.
+        assert_eq!(p("AB-1004-25A-CALRETININX").2, "CALRETININX");
+        assert_eq!(p("AB-1004-25A-SYNAPTOPHYSIN").2, "Synaptophysin", "a known marker keeps its usual spelling");
+        assert_eq!(p("AB-1004-25A-Cyclin D1").2, "Cyclin D1");
+        assert_eq!(p("ab-1004-25-a-er").2, "ER");
+    }
+
+    #[test]
+    fn satb2_with_a_stray_space_is_one_marker() {
+        assert_eq!(p("AB-1007-26-Sat B2"), (s("AB-1007"), None, "SATB2".into(), None));
+        assert_eq!(p("ab-1007-26-a-satb2"), (s("AB-1007"), s("A"), "SATB2".into(), None));
+        assert_eq!(p("AB-1007-26B-SATB2-RPT"), (s("AB-1007"), s("B"), "SATB2".into(), s("repeat")));
+    }
+
+    #[test]
+    fn heppar_1_takes_its_usual_spelling() {
+        assert_eq!(p("ab-1008-24-a-heppar-1"), (s("AB-1008"), s("A"), "HepPar-1".into(), None));
+        assert_eq!(p("AB-1008-24A-HEPPAR-1"), (s("AB-1008"), s("A"), "HepPar-1".into(), None));
+        assert_eq!(p("AB-1008-24A-HepPar1"), (s("AB-1008"), s("A"), "HepPar-1".into(), None));
+        assert_eq!(p("AB-1008-24A-HEPPAR-1-RPT-2"), (s("AB-1008"), s("A"), "HepPar-1".into(), s("repeat 2")));
     }
 
     #[test]
