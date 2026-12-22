@@ -1262,6 +1262,7 @@ pub fn setup(s: &mut App, waker: rune::Waker) {
 /// The window gained or lost focus: time away from the viewer isn't reading time. Leaving also
 /// stops a held dictation (its key release would go to another app) and saves the log.
 pub fn window_focus(s: &mut App, focused: bool, tx: &mut Tx) {
+    s.updater.focused(focused);
     if s.layer.recording() {
         let now = s.layer.now_ms();
         s.layer.recorder.focus(now, focused);

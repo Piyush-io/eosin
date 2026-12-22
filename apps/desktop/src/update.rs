@@ -1,7 +1,8 @@
 //! Updates, through Rune's self-updater (`rune-update`).
 //!
-//! A release build checks `latest.json` on the GitHub releases of `Piyush-io/eosin` ten seconds
-//! after launch and every four hours. The manifest must carry an Ed25519 signature by the
+//! A release build checks `latest.json` on the GitHub releases of `Piyush-io/eosin` as soon
+//! as the first frame is up and every five minutes after. Out of focus for half an hour, it waits, and checks
+//! the moment the window is back in front. The manifest must carry an Ed25519 signature by the
 //! release key (its public half is below); the payload's SHA-256 is in the signed manifest.
 //! A newer release downloads in the background and is unpacked and checked beside the app.
 //! Then the titlebar shows "Restart to update": the new bundle swaps in and opens. Quitting with
@@ -113,6 +114,12 @@ impl Updater {
         (changed, polled.notice)
     }
 
+    /// The window gained or lost focus: checks pause while the app is left alone, and one that
+    /// fell due runs as it comes back.
+    pub fn focused(&mut self, focused: bool) {
+        self.backend.focused(focused);
+    }
+
     /// The app quits: a staged release installs on the way out.
     pub fn quitting(&mut self) {
         self.backend.quitting();
@@ -170,9 +177,10 @@ mod backend {
         0xe3, 0xab, 0x22, 0x74, 0x70, 0x4c, 0x82, 0xa1, 0x2b, 0x3f, 0x21, 0xa0, 0x3a, 0x15, 0xa5, 0x25, 0x89, 0xec, 0xe1, 0xa3, 0x11, 0x29,
         0xf7, 0x8f, 0xab, 0xb4, 0x84, 0xa4, 0xea, 0xf3, 0x76, 0x74,
     ];
-    /// The first check waits for the launch to settle; later ones run every few hours.
-    const FIRST_CHECK: Duration = Duration::from_secs(10);
-    const EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+    /// A release reaches an open app within minutes. A check is one small file, read off the UI
+    /// thread; the service starts after the first frame, so the first needs no wait.
+    const FIRST_CHECK: Duration = Duration::ZERO;
+    const EVERY: Duration = Duration::from_secs(5 * 60);
     /// The viewer, the one GUI binary in the bundle; the `eosin` command (agents, MCP) beside
     /// it is never quit for an update.
     const GUI_EXE: &str = "eosin-viewer";
@@ -218,6 +226,12 @@ mod backend {
         pub(super) fn install(&mut self) {
             if let Some(svc) = &mut self.service {
                 self.installs.push(svc.install());
+            }
+        }
+
+        pub(super) fn focused(&mut self, focused: bool) {
+            if let Some(svc) = &mut self.service {
+                svc.set_app_focused(focused);
             }
         }
 
@@ -365,6 +379,7 @@ mod backend {
         }
         pub(super) fn check(&mut self) {}
         pub(super) fn install(&mut self) {}
+        pub(super) fn focused(&mut self, _: bool) {}
         pub(super) fn quitting(&mut self) {}
         pub(super) fn poll(&mut self) -> Option<Polled> {
             None

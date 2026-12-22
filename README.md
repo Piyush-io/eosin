@@ -23,7 +23,7 @@ Windows and Linux: coming soon. The code builds for both (see [docs/platforms.md
 
 Eosin updates itself on macOS.
 
-- It looks for a new release 10 seconds after it opens, then every 4 hours.
+- It looks for a new release when it opens, then every 5 minutes.
   **Eosin > Check for Updates…** looks now.
 - It downloads the new version in the background. It installs it only if the release
   signature and the file checksum are correct.
