@@ -1,0 +1,16 @@
+[package]
+name = "wsi-agents"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Setting Eosin up for AI agents: the command on the PATH, the skill, and MCP entries."
+
+[dependencies]
+# The platform's standard folders, as wsi-places uses.
+dirs = "7"
+# Other apps' config files are rewritten with their keys in the order they had.
+serde_json = { workspace = true, features = ["preserve_order"] }
+
+[dev-dependencies]
+wsi-control.workspace = true

@@ -32,6 +32,21 @@ pub fn ctl(cmd: &str, args: Option<&str>) -> Result<(), String> {
     if reply.get("ok").and_then(Value::as_bool) == Some(true) { Ok(()) } else { Err(reply.get("error").and_then(Value::as_str).unwrap_or("failed").to_string()) }
 }
 
+/// `eosin open PATH..`: a folder of cases, or slides side by side, in the viewer (started if
+/// it isn't running).
+pub fn open(paths: &[PathBuf]) -> Result<(), String> {
+    // The viewer has a working folder of its own, so it's told whole paths.
+    let paths = paths.iter().map(|p| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()))).collect::<Result<Vec<_>, _>>()?;
+    let req = match paths.as_slice() {
+        [folder] if folder.is_dir() => json!({ "path": folder }),
+        slides if slides.iter().any(|p| p.is_dir()) => return Err("give one folder, or slides".into()),
+        slides => json!({ "paths": slides }),
+    };
+    let cmd = if req.get("path").is_some() { "library" } else { "open" };
+    launch(None)?;
+    ctl(cmd, Some(&req.to_string()))
+}
+
 // ---- MCP -------------------------------------------------------------------------------------
 
 /// Each tool: name, description, and its arguments' JSON Schema properties (and the required).

@@ -50,18 +50,25 @@ the release `v<version>`. That release must be the latest one on GitHub.
 
 ## Agents
 
-The `eosin` command drives a running viewer: open slides, zoom, pan, switch, compare,
-measure, screenshot. It also runs an MCP server. It ships inside the app; put it on your
-PATH once (any folder on your PATH works in place of `~/.local/bin`):
+In Eosin's menu, choose **Eosin > Set Up Agents…**. Or run:
 
 ```sh
-mkdir -p ~/.local/bin
-ln -sf /Applications/Eosin.app/Contents/MacOS/eosin ~/.local/bin/eosin
-claude mcp add eosin -- eosin mcp
+/Applications/Eosin.app/Contents/MacOS/eosin setup
 ```
 
-Other MCP clients: `{ "mcpServers": { "eosin": { "command": "eosin", "args": ["mcp"] } } }`.
-Without the link, use the full path `/Applications/Eosin.app/Contents/MacOS/eosin` as the command.
+Then restart your agents. Setup adds:
+
+- the `eosin` command, linked into a folder on your PATH (the app also does this when it starts);
+- a skill in `~/.agents/skills` and, for Claude Code, `~/.claude/skills`;
+- an MCP server in Claude Desktop and Cursor, when they are installed.
+
+It changes nothing else in those files. `eosin setup --remove` takes it all away.
+`eosin skill` prints the skill.
+
+An agent with a shell opens slides with `eosin open <folder or slides>` and drives the viewer
+with `eosin ctl`. For any other MCP client, the server is `eosin mcp`:
+`claude mcp add eosin -- eosin mcp`, or
+`{ "mcpServers": { "eosin": { "command": "eosin", "args": ["mcp"] } } }`.
 
 Screenshots for an agent are allowed by the reader once per session.
 
@@ -70,7 +77,8 @@ Screenshots for an agent are allowed by the reader once per session.
 | Path | What |
 |---|---|
 | `apps/desktop` | the viewer (`eosin-viewer`) |
-| `apps/cli` | `eosin`: control commands and the MCP server |
+| `apps/cli` | `eosin`: control commands, agent setup and the MCP server |
+| `crates/agents` | what `eosin setup` installs, and the skill |
 | `crates/slide` | OpenSlide access, tile pyramid cache |
 | `crates/render` | tile loading and display adjustments |
 | `crates/library` | cases and stains from folder and file names |

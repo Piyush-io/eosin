@@ -1,25 +1,65 @@
 //! The library: the folder's cases down the side, the selected case's slides as cards. One
 //! press selects, a double press opens; ⌘-press picks slides to compare.
 
-use super::{empty, open_folder_dialog, shell};
+use super::{empty, open_dialog, shell};
 use crate::app::{App, Thumb};
 use crate::pane::Start;
 use crate::theme::{self, CARD_THUMB_H, CARD_W, CASES_W, INSET, TOOLBAR_H};
-use rune::{El, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_theme_opencode::icons as ic;
 use std::path::PathBuf;
 
 pub fn body(s: &App, k: &Kit) -> El {
-    let Some(lib) = &s.library else {
-        let open = Button::new("Open folder…").variant(ButtonVariant::Neutral).on_press(|_: &mut App, tx: &mut Tx| open_folder_dialog(tx)).build(k).key("open-first");
-        let line = s.library_error.clone().unwrap_or_else(|| "Open a folder of slides. Each subfolder is a case.".into());
-        return shell(k, None, empty(k, &line, Some(open)), None);
-    };
-    if lib.cases.is_empty() {
-        return shell(k, None, empty(k, s.library_error.as_deref().unwrap_or("No slides here."), None), None);
+    if s.at_start() {
+        return shell(k, None, start(s, k), None);
     }
     shell(k, Some(cases(s, k)), case_view(s, k), None)
 }
+
+/// Nothing open yet, or a folder with no slides: how to open something, and what was open lately.
+fn start(s: &App, k: &Kit) -> El {
+    let line = s.library_error.clone().unwrap_or_else(|| "Open or drop a folder of slides, or a slide. Each subfolder is a case.".into());
+    let open = Button::new("Open…").variant(ButtonVariant::Neutral).shortcut("⌘O").on_press(|_: &mut App, tx: &mut Tx| open_dialog(tx)).build(k).key("open-first");
+    empty(k, &line, Some(col().items_center().gap(28.0).child(open).children(recent(s, k))))
+}
+
+/// What was opened lately, newest first; a press opens it again.
+fn recent(s: &App, k: &Kit) -> Option<El> {
+    let c = &k.c;
+    if s.recent.items().is_empty() {
+        return None;
+    }
+    let clear = Button::new("Clear")
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .help("Empty this list. The files stay")
+        .on_press(|s: &mut App, _: &mut Tx| s.recent.clear())
+        .build(k)
+        .key("recent-clear");
+    let head = row().w_full().pl(10.0).items_center().child(text("Recent").font(k.ty.small_medium).color(c.text_faint)).child(el().grow(1.0)).child(clear);
+    let rows = s.recent.items().iter().enumerate().map(|(i, r)| {
+        let item = r.clone();
+        row()
+            .key(format!("recent-{i}"))
+            .role("button")
+            .label(format!("Open {}", r.title()))
+            .w_full()
+            .h(32.0)
+            .px(10.0)
+            .radius(6.0)
+            .items_center()
+            .gap(10.0)
+            .hover(c.hover)
+            .on_press(move |s: &mut App| s.open_recent(&item))
+            .child(icon(if r.is_folder() { &ic::FOLDER } else { &ic::PHOTO }, 16.0).color(c.icon_faint))
+            .child(text(r.title()).font(k.ty.ui).color(c.text_base).truncate().max_w(RECENT_W * 0.6))
+            .child(text(r.place()).font(k.ty.small).color(c.text_faint).truncate().grow(1.0).min_w(0.0))
+    });
+    Some(col().key("recent").w(RECENT_W).gap(2.0).child(head).children(rows))
+}
+
+const RECENT_W: f32 = 460.0;
 
 /// The case list, down the frame's side.
 fn cases(s: &App, k: &Kit) -> El {

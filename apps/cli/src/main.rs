@@ -42,6 +42,21 @@ enum Command {
         /// Its arguments as a JSON object, e.g. '{"factor": 2}'.
         args: Option<String>,
     },
+    /// Opens a folder of cases, or up to four slides side by side, starting the viewer if it
+    /// isn't running.
+    Open {
+        #[arg(required = true, value_name = "PATH")]
+        paths: Vec<PathBuf>,
+    },
+    /// Sets Eosin up for the AI agents on this machine: the `eosin` command on the PATH, the
+    /// skill, and an MCP entry for Claude Desktop and Cursor.
+    Setup {
+        /// Take away what setup added.
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Prints the skill: what an agent reads to use Eosin.
+    Skill,
     /// An MCP server on stdio whose tools drive the running viewer (open, zoom, pan, switch,
     /// mark, annotate, measure, screenshot).
     Mcp,
@@ -179,6 +194,12 @@ fn main() -> ExitCode {
         Command::BuildCache(a) => build_cache(&a, &cache),
         Command::Cache(c) => cache_command(c, &cache),
         Command::Ctl { cmd, args } => agent::ctl(&cmd, args.as_deref()),
+        Command::Open { paths } => agent::open(&paths),
+        Command::Setup { remove } => setup(remove),
+        Command::Skill => {
+            print!("{}", wsi_agents::SKILL);
+            Ok(())
+        }
         Command::Mcp => agent::mcp(),
     };
     match result {
@@ -191,6 +212,22 @@ fn main() -> ExitCode {
 }
 
 type Res = Result<(), String>;
+
+fn setup(remove: bool) -> Res {
+    let exe = std::env::current_exe().map_err(|e| format!("can't tell where this command is: {e}"))?;
+    let m = wsi_agents::Machine::here(exe).ok_or("no home folder")?;
+    let steps = if remove { wsi_agents::remove(&m) } else { wsi_agents::setup(&m) };
+    for s in &steps {
+        println!("{s}");
+    }
+    if steps.iter().any(wsi_agents::Step::failed) {
+        return Err("some steps failed".into());
+    }
+    if !remove {
+        println!("\nRestart your agents to pick it up.");
+    }
+    Ok(())
+}
 
 fn open(path: &Path, cache: &Path) -> Result<Slide, String> {
     Slide::open(path, cache).map_err(|e| format!("{}: {e}", path.display()))

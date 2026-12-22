@@ -32,7 +32,7 @@ pub fn sheet() -> Vec<(&'static str, Vec<Shortcut>)> {
         (&["⌘↑"], "Back to the library"),
         (&["⌘1–⌘9"], "The library, then each tab (⌘9 the last)"),
         (&["⌘⇧[", "⌘⇧]"], "Previous or next tab"),
-        (&["⌘O"], "Open a folder"),
+        (&["⌘O"], "Open a folder or slides"),
         (&["⌘W"], "Close the tab"),
     ];
     let view: Vec<Shortcut> = vec![
@@ -80,7 +80,7 @@ pub fn dispatch(s: &mut App, e: &KeyEvent, tx: &mut Tx) -> bool {
     if let Key::Command(c) = e.key {
         let handled = match c.to_ascii_lowercase() {
             'o' => {
-                crate::view::open_folder_dialog(tx);
+                crate::view::open_dialog(tx);
                 true
             }
             'l' => {

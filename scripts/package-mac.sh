@@ -44,6 +44,13 @@ for exe in eosin-viewer eosin; do
   install_name_tool -add_rpath "@executable_path/../Frameworks" "$out"
 done
 
+# What Finder offers to open with Eosin: the extensions the library reads.
+extensions="$(sed -n 's/^pub const SLIDE_EXTENSIONS.*= &\[\(.*\)\];/\1/p' crates/library/src/lib.rs | tr -d '" ' | tr ',' '\n' | sed 's|.*|<string>&</string>|' | tr -d '\n')"
+if [ -z "$extensions" ]; then
+  echo "error: no SLIDE_EXTENSIONS in crates/library/src/lib.rs" >&2
+  exit 1
+fi
+
 cat > "$contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -60,6 +67,23 @@ cat > "$contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.medical</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Whole-slide image</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>$extensions</array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Folder of slides</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.folder</string></array>
+    </dict>
+  </array>
   <key>NSDesktopFolderUsageDescription</key><string>Eosin opens the slides you keep on your Desktop. It only reads them.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Eosin opens the slides you keep in Documents. It only reads them.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Eosin opens the slides you keep in Downloads. It only reads them.</string>

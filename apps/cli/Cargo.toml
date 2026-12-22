@@ -1,6 +1,6 @@
 [package]
 name = "wsi-cli"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 wsi-places.workspace = true
+wsi-agents.workspace = true
 wsi-slide = { workspace = true }
 wsi-library = { workspace = true }
 wsi-render = { workspace = true }

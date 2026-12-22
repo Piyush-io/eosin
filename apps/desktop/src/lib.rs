@@ -20,6 +20,7 @@ pub mod layer;
 pub mod link;
 pub mod observations;
 pub mod pane;
+pub mod recent;
 pub mod scenes;
 pub mod services;
 pub mod theme;
@@ -54,13 +55,20 @@ pub fn run() {
         .on_key_up_capture(keys::release)
         .on_focus(app::window_focus)
         .on_quit(app::quit)
-        .menu_item(rune::MenuItem::new("Check for Updates…", app::check_for_updates).id("check-for-updates"));
+        .on_open_files(|s: &mut app::App, paths, tx| {
+            s.open_paths(paths);
+            tx.instant();
+        })
+        .menu_item(rune::MenuItem::new("Check for Updates…", app::check_for_updates).id("check-for-updates"))
+        .menu_item(rune::MenuItem::new("Set Up Agents…", app::set_up_agents).id("set-up-agents"));
     // After the first frame: a waiting update supervisor hears the new version is up, and the
     // updater starts (its first check waits a while longer).
     let handle = a.handle();
     let a = a.on_ready(move |_: &rune::WindowHandle| {
         update::first_frame();
         handle.update(|s: &mut app::App, _: &mut rune::Tx| s.updater.start());
+        // The `eosin` command goes on the PATH, for people and agents (an installed app only).
+        std::thread::spawn(|| app::agent_machine().map(|m| wsi_agents::link_command(&m)));
     });
     // `WSI_GPU=0`: Rune's CPU painter draws the same tile elements, for machines without a
     // usable GPU and for comparing.

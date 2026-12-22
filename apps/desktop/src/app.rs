@@ -3,6 +3,7 @@
 
 use crate::config::Config;
 use crate::pane::{FLING_STOP, FLING_TAU, Pane, Start};
+use crate::recent::Recent;
 use crate::services::{Landed, Registry, Services};
 use rune::{Pixels, Tx};
 use std::collections::{HashMap, HashSet};
@@ -190,6 +191,10 @@ pub struct App {
     pub progress: HashMap<PathBuf, u32>,
     /// A short message at the window's foot, and when it goes (`None` until shown).
     pub notice: Option<(String, Option<f64>)>,
+    /// What was opened lately.
+    pub recent: crate::recent::Store,
+    /// Folders or slides from another app are held over the window.
+    pub dropping: bool,
     /// Marks and annotations, by slide.
     pub annotations: crate::annotations::Store,
     /// What the pathologist said about each slide.
@@ -257,6 +262,8 @@ impl App {
             scale: 2.0,
             progress: HashMap::new(),
             notice: None,
+            recent: crate::recent::Store::open(crate::recent::default_file()),
+            dropping: false,
             annotations: crate::annotations::Store::new(crate::annotations::default_dir()),
             observations: crate::observations::Store::new(crate::observations::default_dir()),
             layer: crate::layer::Layer::from_env(),
@@ -275,7 +282,7 @@ impl App {
             frames: (0, 0.0, 0.0),
         };
         if let Some(root) = app.cfg.library.clone() {
-            app.open_library(&root);
+            app.load_library(&root);
         }
         app
     }
@@ -292,7 +299,17 @@ impl App {
 
     // ---- Library ---------------------------------------------------------------------------
 
+    /// Opens a folder of cases, and keeps it in the Recent list when it has slides.
     pub fn open_library(&mut self, root: &Path) {
+        self.load_library(root);
+        if self.library_error.is_none() {
+            self.recent.add(Recent::Folder(root.to_path_buf()));
+        } else if let Some(why) = self.library_error.clone().filter(|_| !self.at_start()) {
+            self.notify(why);
+        }
+    }
+
+    fn load_library(&mut self, root: &Path) {
         match wsi_library::scan(root) {
             Ok(lib) => {
                 self.library_error = (lib.slide_count() == 0).then(|| format!("No slides in {}", root.display()));
@@ -381,7 +398,11 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        let panes: Vec<Pane> = paths.iter().take(MAX_PANES).map(|p| self.new_pane(p, start)).collect();
+        let paths = &paths[..paths.len().min(MAX_PANES)];
+        if paths.iter().all(|p| p.is_file()) {
+            self.recent.add(Recent::Slides(paths.to_vec()));
+        }
+        let panes: Vec<Pane> = paths.iter().map(|p| self.new_pane(p, start)).collect();
         let id = self.id();
         self.tabs.push(ViewerTab { id, linked: panes.len() > 1, panes, focus: 0 });
         self.front = Front::Viewer(self.tabs.len() - 1);
@@ -1259,6 +1280,23 @@ pub fn check_for_updates(s: &mut App, tx: &mut Tx) {
     if let Some(msg) = s.updater.check_now() {
         s.notify(msg);
     }
+    tx.instant();
+}
+
+/// The `eosin` command beside this app, and where agents' settings are on this machine.
+pub fn agent_machine() -> Option<wsi_agents::Machine> {
+    let exe = std::env::current_exe().ok()?.with_file_name(format!("eosin{}", std::env::consts::EXE_SUFFIX));
+    exe.is_file().then(|| wsi_agents::Machine::here(exe)).flatten()
+}
+
+/// "Set Up Agents…" in the app menu: what `eosin setup` does.
+pub fn set_up_agents(s: &mut App, tx: &mut Tx) {
+    let steps = agent_machine().map(|m| wsi_agents::setup(&m)).unwrap_or_default();
+    s.notify(match steps.iter().find(|s| s.failed()) {
+        Some(step) => format!("Couldn't set up agents. {step}"),
+        None if steps.is_empty() => "This copy of Eosin has no `eosin` command beside it".into(),
+        None => "Agents can use Eosin now. Restart them to pick it up".into(),
+    });
     tx.instant();
 }
 

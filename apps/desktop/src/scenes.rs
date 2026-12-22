@@ -11,6 +11,7 @@ use crate::app::{App, Panel, Tool};
 use crate::copilot::Answer;
 use crate::observations::Said;
 use crate::pane::Start;
+use crate::recent::Recent;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use wsi_capture::Viewport;
@@ -19,6 +20,8 @@ use wsi_render::Adjust;
 #[allow(clippy::type_complexity)]
 pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("library", |s| scene(s, library)),
+    ("recent", |s| scene(s, recent)),
+    ("drop", |s| scene(s, drop)),
     ("fit", |s| scene(s, fit)),
     ("x40", |s| scene(s, x40)),
     ("motic", |s| scene(s, motic)),
@@ -45,6 +48,7 @@ fn update(s: &mut App) {
 /// Runs a scene on stores of its own, in a temporary folder.
 fn scene(s: &mut App, f: fn(&mut App)) {
     let dir = std::env::temp_dir().join(format!("wsi-scene-{}", std::process::id()));
+    s.recent = crate::recent::Store::open(dir.join("recent.json"));
     s.annotations = Store::new(dir.join("annotations"));
     s.observations = crate::observations::Store::new(dir.join("observations"));
     s.layer = crate::layer::Layer::new(Some(dir.join("capture")));
@@ -91,6 +95,26 @@ fn library(s: &mut App) {
     if let Some(at) = find(s, &slide()).and_then(|p| s.locate(&p)) {
         s.sel = at;
     }
+}
+
+/// The start screen with a few things opened before (made-up names).
+fn recent(s: &mut App) {
+    s.library = None;
+    let at = |p: &str| PathBuf::from("/Volumes/Slides").join(p);
+    for r in [
+        Recent::Slides(vec![at("Demo/AB-1002/AB-1002-HE.svs")]),
+        Recent::Slides(vec![at("Demo/AB-1001/AB-1001-HE.svs"), at("Demo/AB-1001/AB-1001-Ki67.svs")]),
+        Recent::Folder(at("Teaching set")),
+        Recent::Folder(at("Demo")),
+    ] {
+        s.recent.add(r);
+    }
+}
+
+/// Files from another app held over a slide.
+fn drop(s: &mut App) {
+    fit(s);
+    s.dropping = true;
 }
 
 fn fit(s: &mut App) {

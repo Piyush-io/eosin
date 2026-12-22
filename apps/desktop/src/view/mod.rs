@@ -41,7 +41,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(titlebar(s, k, insets))
         .child(body)
         .children(notice)
-        .children(capture_consent(s, k));
+        .children(capture_consent(s, k))
+        .children(s.dropping.then(|| drop_hint(k)))
+        .on_drop_files(|s: &mut App, paths, _: &mut Tx| s.open_paths(paths))
+        .accepts_files(crate::recent::opens)
+        .on_drop_hover(|s: &mut App, over, _: &mut Tx| s.dropping = over);
     // Dialogs float above everything, in Rune Kit's overlay layer.
     let mut layer = Vec::new();
     shortcuts::sheet(s, k, &mut layer);
@@ -82,11 +86,11 @@ fn titlebar(s: &App, k: &Kit, insets: rune::ChromeInsets) -> El {
     let open = IconButton::new(&ic::FOLDER_ADD_LEFT)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
-        .help("Open a folder of slides")
+        .help("Open a folder or slides")
         .shortcut("⌘O")
-        .on_press(|_: &mut App, tx: &mut Tx| open_folder_dialog(tx))
+        .on_press(|s: &mut App, tx: &mut Tx| open_menu(s, tx))
         .build(k)
-        .key("open-folder");
+        .key(OPEN_BUTTON);
     let strip = TabStrip::new(STRIP, TabOrientation::Horizontal)
         .tabs(items)
         .active(Some(active.as_str()))
@@ -176,13 +180,57 @@ fn tab_title(s: &App, t: &crate::app::ViewerTab) -> String {
     }
 }
 
-pub fn open_folder_dialog(tx: &mut Tx) {
-    let opts = rune::FileDialogOptions { title: "Open a folder of slides".into(), ..Default::default() };
-    tx.open_folder(opts, |s: &mut App, r: rune::FileDialogResult, _tx: &mut Tx| match r {
-        Ok(Some(path)) => s.open_library(&path),
+/// Asks for something to open: a folder, or slides, in one dialog on macOS. Other systems' file
+/// dialogs can't take both, so theirs asks for a folder.
+pub fn open_dialog(tx: &mut Tx) {
+    let answer = |s: &mut App, r: rune::FileDialogFilesResult, _: &mut Tx| match r {
+        Ok(Some(paths)) => s.open_paths(&paths),
         Ok(None) => {}
-        Err(e) => s.notify(format!("Couldn't open the folder: {e:?}")),
+        Err(e) => s.notify(format!("Couldn't show the open dialog: {e:?}")),
+    };
+    let opts = rune::FileDialogOptions { title: "Open a folder or slides".into(), ..Default::default() };
+    if cfg!(target_os = "macos") {
+        let slides = wsi_library::SLIDE_EXTENSIONS.iter().map(|e| e.to_string()).collect();
+        tx.open_files(rune::FileDialogOptions { filters: vec![("Slides".into(), slides)], allow_directories: true, ..opts }, answer);
+    } else {
+        tx.open_folders(opts, answer);
+    }
+}
+
+/// The titlebar's open button: what was opened lately, over the dialog. With nothing to list,
+/// or no native menus here, it goes straight to the dialog.
+fn open_menu(s: &App, tx: &mut Tx) {
+    let recent = s.recent.items().to_vec();
+    if recent.is_empty() || !rune::popup_menu_supported() {
+        return open_dialog(tx);
+    }
+    let items = recent.iter().enumerate().map(|(i, r)| {
+        let item = rune::PopupItem::new(i.to_string(), r.title());
+        item.symbol(if r.is_folder() { "folder" } else { "photo" })
     });
+    let menu = rune::PopupMenu::new().item(rune::PopupItem::new("open", "Open…")).separator().items(items);
+    tx.popup_menu(menu, OPEN_BUTTON, move |s: &mut App, id, tx| match id {
+        Some("open") => open_dialog(tx),
+        Some(i) => {
+            if let Some(r) = i.parse().ok().and_then(|i: usize| recent.get(i)) {
+                s.open_recent(r);
+            }
+        }
+        None => {}
+    });
+}
+
+const OPEN_BUTTON: &str = "open-button";
+
+/// Over the whole window while folders or slides are held above it.
+fn drop_hint(k: &Kit) -> El {
+    let label = el().radius(8.0).fill(k.c.layer_03).px(14.0).py(8.0).child(text("Drop to open").font(k.ty.ui_medium).color(k.c.text_base));
+    el().key("drop-hint")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .padding(INSET)
+        .fill(k.c.bg_deep.alpha(0.6))
+        .child(col().w_full().h_full().center().justify_center().radius(FRAME_RADIUS).border(2.0, theme::accent(k)).child(k.elevate(label, &k.elevation.floating)))
+        .inert()
 }
 
 /// The space under the titlebar: one raised frame, inset alike from the tab band, the sides and

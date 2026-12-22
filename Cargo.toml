@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/places", "crates/slide", "crates/render", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
+members = ["crates/places", "crates/agents", "crates/slide", "crates/render", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
 exclude = [".vendor-ref"]
 
 [workspace.package]
@@ -11,6 +11,7 @@ repository = "https://github.com/Piyush-io/eosin"
 
 [workspace.dependencies]
 wsi-places = { path = "crates/places" }
+wsi-agents = { path = "crates/agents" }
 wsi-slide = { path = "crates/slide" }
 wsi-render = { path = "crates/render" }
 wsi-library = { path = "crates/library" }
