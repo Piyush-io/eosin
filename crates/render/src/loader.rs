@@ -4,8 +4,11 @@
 //! time it moves; the list replaces the queue, so work for where the view no longer is drops out
 //! without being done. Workers take from the front, read the tile from its [`TileSource`], and
 //! call `notify` (which wakes the UI) as each one lands. The UI thread never decodes.
+//!
+//! The UI thread takes the state lock on every step of a pan, so nothing slow runs under it: tiles
+//! are copied before it is taken and freed after it is let go.
 
-use crate::cache::{CacheStats, Priority, TileCache, TileImage, TileKey};
+use crate::cache::{CacheStats, Priority, Released, TileCache, TileImage, TileKey};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -157,17 +160,21 @@ impl TileLoader {
     /// Forgets slide `slide`: its cached tiles, failures and queued work.
     pub fn forget_slide(&self, slide: u64) {
         let mut s = self.state();
-        s.cache.remove_slide(slide);
+        let released = s.cache.remove_slide(slide);
         s.failed.retain(|k| k.slide != slide);
         s.pending.retain(|k| k.slide != slide);
         s.queue.retain(|j| j.key.slide != slide);
+        drop(s);
+        drop(released);
     }
 
     pub fn set_budget(&self, bytes: usize) {
         let mut s = self.state();
         let keep = std::mem::take(&mut s.keep);
-        s.cache.set_budget(bytes, &keep);
+        let released = s.cache.set_budget(bytes, &keep);
         s.keep = keep;
+        drop(s);
+        drop(released);
     }
 
     /// Nothing queued or being read: the view has everything it asked for that exists.
@@ -226,17 +233,18 @@ fn worker(shared: Arc<Shared>) {
         // A panic in a decoder fails this tile, not the worker.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.source.read_tile(job.key.coord))).unwrap_or_else(|_| Err(TileError::Failed("the decoder panicked".into())));
         let seconds = start.elapsed().as_secs_f64();
+        let result = result.map(|img| Arc::new(TileImage { width: img.width, height: img.height, pixels: img.data.into() }));
+        let mut released = Released::new();
         let landed = {
             let mut s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             s.in_flight.remove(&job.key);
             match result {
-                Ok(img) => {
+                Ok(tile) => {
                     s.decoded += 1;
-                    s.decoded_pixels += img.width as u64 * img.height as u64;
+                    s.decoded_pixels += tile.width as u64 * tile.height as u64;
                     s.decode_seconds += seconds;
-                    let tile = Arc::new(TileImage { width: img.width, height: img.height, pixels: img.data.into() });
                     let keep = std::mem::take(&mut s.keep);
-                    s.cache.insert(job.key, tile, job.generation, job.priority, &keep);
+                    released = s.cache.insert(job.key, tile, job.generation, job.priority, &keep);
                     s.keep = keep;
                     true
                 }
@@ -251,6 +259,7 @@ fn worker(shared: Arc<Shared>) {
                 }
             }
         };
+        drop(released);
         if landed {
             shared.landed.store(true, Ordering::Release);
             let n = shared.notify.lock().unwrap_or_else(|e| e.into_inner()).clone();

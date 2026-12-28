@@ -4,6 +4,9 @@
 //! drawing (`keep`) are never evicted, even over budget: the budget bounds what's cached beyond
 //! the screen, and the screen is bounded by its size. Overview tiles, the backdrop every pan and
 //! zoom draws first, go last: they are few, and losing one shows a blank.
+//!
+//! What a call drops from the cache it hands back ([`Released`]): a tile is about a megabyte to
+//! free, and the caller holds a lock the UI thread waits for.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -37,6 +40,9 @@ pub enum Priority {
     Overview = 1,
 }
 
+/// Tiles no longer cached. Let go of the cache's lock before dropping them.
+pub type Released = Vec<Arc<TileImage>>;
+
 struct Entry {
     image: Arc<TileImage>,
     /// The source's generation the pixels are from ([`wsi_slide::TileSource::tile_generation`]).
@@ -66,9 +72,9 @@ impl TileCache {
         Self { map: HashMap::new(), bytes: 0, budget, tick: 0, evicted: 0 }
     }
 
-    pub fn set_budget(&mut self, budget: usize, keep: &HashSet<TileKey>) {
+    pub fn set_budget(&mut self, budget: usize, keep: &HashSet<TileKey>) -> Released {
         self.budget = budget;
-        self.evict(keep);
+        self.evict(keep)
     }
 
     /// The tile's pixels and their generation, whatever it is, marked as recently used.
@@ -87,32 +93,30 @@ impl TileCache {
     }
 
     /// Adds (or replaces) a tile, then evicts down to the budget, sparing `keep`.
-    pub fn insert(&mut self, key: TileKey, image: Arc<TileImage>, generation: u32, priority: Priority, keep: &HashSet<TileKey>) {
+    pub fn insert(&mut self, key: TileKey, image: Arc<TileImage>, generation: u32, priority: Priority, keep: &HashSet<TileKey>) -> Released {
         self.tick += 1;
         let len = image.byte_len();
-        if let Some(old) = self.map.insert(key, Entry { image, generation, priority, tick: self.tick }) {
+        let old = self.map.insert(key, Entry { image, generation, priority, tick: self.tick });
+        if let Some(old) = &old {
             self.bytes -= old.image.byte_len();
         }
         self.bytes += len;
-        self.evict(keep);
+        let mut released = self.evict(keep);
+        released.extend(old.map(|e| e.image));
+        released
     }
 
     /// Drops every tile of `slide` (its tab closed).
-    pub fn remove_slide(&mut self, slide: u64) {
-        let mut freed = 0;
-        self.map.retain(|k, e| {
-            let keep = k.slide != slide;
-            if !keep {
-                freed += e.image.byte_len();
-            }
-            keep
-        });
-        self.bytes -= freed;
+    pub fn remove_slide(&mut self, slide: u64) -> Released {
+        let released: Released = self.map.extract_if(|k, _| k.slide == slide).map(|(_, e)| e.image).collect();
+        self.bytes -= released.iter().map(|i| i.byte_len()).sum::<usize>();
+        released
     }
 
-    fn evict(&mut self, keep: &HashSet<TileKey>) {
+    fn evict(&mut self, keep: &HashSet<TileKey>) -> Released {
+        let mut released = Vec::new();
         if self.bytes <= self.budget {
-            return;
+            return released;
         }
         // One sort of the candidates rather than a scan per victim: a budget drop can evict
         // thousands of tiles.
@@ -125,8 +129,10 @@ impl TileCache {
             if let Some(e) = self.map.remove(&k) {
                 self.bytes -= e.image.byte_len();
                 self.evicted += 1;
+                released.push(e.image);
             }
         }
+        released
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -156,7 +162,8 @@ mod tests {
         assert_eq!(c.stats().bytes, 300);
         // Touch 0: 1 is now the oldest.
         assert!(c.get(&key(1, 0)).is_some());
-        c.insert(key(1, 3), img(100), 0, Priority::Normal, &none);
+        let released = c.insert(key(1, 3), img(100), 0, Priority::Normal, &none);
+        assert_eq!(released.len(), 1, "the evicted tile is the caller's to free");
         assert!(c.get(&key(1, 1)).is_none());
         assert!(c.get(&key(1, 0)).is_some());
         let s = c.stats();
@@ -193,7 +200,8 @@ mod tests {
         let mut c = TileCache::new(1000);
         c.insert(key(1, 0), img(100), 0, Priority::Normal, &none);
         assert!(c.has(&key(1, 0), 0) && !c.has(&key(1, 0), 1));
-        c.insert(key(1, 0), img(100), 1, Priority::Normal, &none);
+        let released = c.insert(key(1, 0), img(100), 1, Priority::Normal, &none);
+        assert_eq!(released.len(), 1, "the replaced tile is the caller's to free");
         assert_eq!(c.stats().bytes, 100);
         assert!(c.has(&key(1, 0), 1));
     }
@@ -206,10 +214,10 @@ mod tests {
             c.insert(key(1, i), img(100), 0, Priority::Normal, &none);
         }
         c.insert(key(2, 0), img(100), 0, Priority::Normal, &none);
-        c.set_budget(300, &none);
+        assert_eq!(c.set_budget(300, &none).len(), 3);
         assert_eq!(c.stats().bytes, 300);
-        c.remove_slide(1);
-        assert!(c.stats().bytes <= 100);
+        assert_eq!(c.remove_slide(1).len(), 2);
+        assert_eq!(c.stats().bytes, 100);
         assert!(c.get(&key(2, 0)).is_some());
     }
 }
