@@ -9,6 +9,7 @@
 
 pub mod annotations;
 pub mod app;
+pub mod cells;
 pub mod config;
 pub mod consent;
 pub mod control;

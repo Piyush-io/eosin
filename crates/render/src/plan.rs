@@ -7,6 +7,10 @@
 //!    zoom refines in two visible steps rather than one long wait;
 //! 3. the **target** level ([`crate::viewport::level_for`]), nearest the centre first.
 //!
+//! While target tiles are missing, the levels next to it that are still cached are drawn too:
+//! a zoom that crosses into a new level keeps showing the sharp one it came from, rather than
+//! flashing the soft bridge until the new tiles land.
+//!
 //! and then asks for, after all of that, a **prefetch** of the target level half a screen
 //! around the view and the next coarser level over the view (the first zoom-out step). A
 //! compare view's panes take turns within each step, so every pane sharpens together.
@@ -89,6 +93,19 @@ fn layers(r: &ViewRequest) -> Layers {
     Layers { backdrop, bridge, target, prefetch, level }
 }
 
+/// The tiles over the view of the levels next to the target, coarser first, less those the
+/// other layers have: drawn if cached, never asked for here.
+fn neighbours(r: &ViewRequest, l: &Layers) -> Vec<TileCoord> {
+    let p = r.source.pyramid();
+    let visible = r.camera.visible(r.view);
+    [l.level.checked_add(1), l.level.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .filter(|n| *n < p.levels && l.backdrop.first().is_none_or(|b| b.level != *n))
+        .flat_map(|n| tiles_covering(&p, n, visible, r.camera.center))
+        .collect()
+}
+
 /// Plans every pane, asks the loader for what they need (in one request, so the panes share the
 /// queue), and returns each pane's draw list from what's cached now.
 pub fn plan(requests: &[ViewRequest], loader: &TileLoader) -> Vec<Plan> {
@@ -125,24 +142,101 @@ pub fn plan(requests: &[ViewRequest], loader: &TileLoader) -> Vec<Plan> {
     let mut found = found.into_iter();
     for (r, l) in requests.iter().zip(&all) {
         let p = r.source.pyramid();
+        let tile = |t: TileCoord, image| DrawTile { key: TileKey { slide: r.slide, coord: t }, rect: tile_slide_rect(&p, t), image };
+        let mut cached = |tiles: &[TileCoord]| -> Vec<DrawTile> { tiles.iter().zip(found.by_ref()).filter_map(|(t, image)| Some(tile(*t, image?))).collect() };
+        let (backdrop, bridge, target) = (cached(&l.backdrop), cached(&l.bridge), cached(&l.target));
+        let sharp = target.len() == l.target.len();
+        // Coarse tiles under a whole target add nothing: left out, so a sharp view draws each
+        // pixel once.
         let mut draw = Vec::new();
-        let n_target = l.target.len();
-        let mut target_drawn = 0;
-        let coarse = l.backdrop.len() + l.bridge.len();
-        for (i, t) in l.backdrop.iter().chain(&l.bridge).chain(&l.target).enumerate() {
-            if let Some(Some(image)) = found.next() {
-                if i >= coarse {
-                    target_drawn += 1;
-                }
-                draw.push(DrawTile { key: TileKey { slide: r.slide, coord: *t }, rect: tile_slide_rect(&p, *t), image });
-            }
+        if !sharp || l.target.is_empty() {
+            draw.extend(backdrop);
+            draw.extend(bridge);
+            let near = neighbours(r, l);
+            let keys: Vec<TileKey> = near.iter().map(|t| TileKey { slide: r.slide, coord: *t }).collect();
+            draw.extend(near.iter().zip(loader.get_many(&keys)).filter_map(|(t, image)| Some(tile(*t, image?))));
         }
-        // A coarse tile entirely under drawn target tiles adds nothing: leave it out, so a sharp
-        // view draws each pixel once.
-        if target_drawn == n_target && n_target > 0 {
-            draw.retain(|d| d.key.coord.level == l.level);
-        }
-        plans.push(Plan { draw, level: l.level, sharp: target_drawn == n_target });
+        draw.extend(target);
+        plans.push(Plan { draw, level: l.level, sharp });
     }
     plans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    use wsi_slide::{RgbaImage, SlideError, SlideInfo, TileError};
+
+    /// A blank slide that stops giving level 0 while `held`.
+    struct Blank {
+        info: SlideInfo,
+        held: AtomicBool,
+    }
+
+    impl TileSource for Blank {
+        fn info(&self) -> &SlideInfo {
+            &self.info
+        }
+        fn read_tile(&self, t: TileCoord) -> Result<RgbaImage, TileError> {
+            if t.level == 0 && self.held.load(Ordering::Acquire) {
+                return Err(TileError::Pending);
+            }
+            let (_, _, w, h) = self.pyramid().tile_rect(t);
+            Ok(RgbaImage::filled(w, h, [255; 4]))
+        }
+        fn associated_image(&self, name: &str) -> Result<RgbaImage, SlideError> {
+            Err(SlideError::NoAssociated(name.into()))
+        }
+    }
+
+    fn settle(r: &ViewRequest, loader: &TileLoader) -> Plan {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let p = plan(std::slice::from_ref(r), loader).remove(0);
+            if p.sharp || Instant::now() > end {
+                return p;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_zoom_into_a_new_level_keeps_the_one_it_left() {
+        let info = SlideInfo {
+            path: "blank".into(),
+            vendor: "test".into(),
+            width: 40_000,
+            height: 30_000,
+            native_levels: Vec::new(),
+            mpp: None,
+            mpp_source: None,
+            objective: None,
+            objective_source: None,
+            associated: Vec::new(),
+            properties: Default::default(),
+            pyramid: Pyramid::new(40_000, 30_000),
+        };
+        let source = Arc::new(Blank { info, held: AtomicBool::new(true) });
+        let loader = TileLoader::new(2, 256 << 20);
+        let at = |zoom| ViewRequest { slide: 1, source: source.clone(), camera: Camera { center: [20_000.0, 15_000.0], zoom }, view: [1000.0, 800.0], scale: 1.0 };
+        let before = settle(&at(0.5), &loader);
+        assert!(before.sharp && before.level == 1);
+        assert!(before.draw.iter().all(|d| d.key.coord.level == 1), "a sharp view draws one level");
+
+        // Level 0 isn't there yet: the level 1 tiles over the view still are.
+        let during = plan(&[at(0.6)], &loader).remove(0);
+        assert!(!during.sharp && during.level == 0);
+        let visible = at(0.6).camera.visible([1000.0, 800.0]);
+        for t in tiles_covering(&source.pyramid(), 1, visible, [0.0, 0.0]) {
+            assert!(during.draw.iter().any(|d| d.key.coord == t), "{t:?} went");
+        }
+        assert!(during.draw.windows(2).all(|w| w[0].key.coord.level >= w[1].key.coord.level), "coarse first");
+
+        source.held.store(false, Ordering::Release);
+        loader.retry_pending();
+        let after = settle(&at(0.6), &loader);
+        assert!(after.sharp && after.draw.iter().all(|d| d.key.coord.level == 0));
+    }
 }

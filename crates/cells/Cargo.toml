@@ -1,0 +1,13 @@
+[package]
+name = "wsi-cells"
+version = "0.1.5"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Counts nuclei in a stained region, and how many are positive for a brown (DAB) marker. No UI, no model."
+
+[dependencies]
+wsi-slide = { workspace = true }
+
+[dev-dependencies]
+png = { workspace = true }

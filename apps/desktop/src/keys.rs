@@ -6,7 +6,7 @@
 //! Library: ↑↓ slides, ←→ (or Page Up/Down) cases, Home/End the first or last slide, Return or
 //! ⌘↓ opens (or brings forward the slide's tab). Viewer: ↑↓ the case's slides, ←→ cases,
 //! Home/End the first or last slide, 1–5 for
-//! 2.5x to 40x, 0 fits, +/- zoom; tools R measure, A mark, B box (Esc back to panning), K the
+//! 2.5x to 40x, 0 fits, +/- zoom; tools R measure, T count cells, A mark, B box (Esc back to panning), K the
 //! next marker colour; panels I info, ⇧C display (brightness, contrast…), N findings, / copilot;
 //! C adds a compare pane, X closes one, L links, M minimap, S slide rail, D debug, E export.
 //! Voice (Hex): hold V to ask the copilot, hold O to dictate an observation; release to send,
@@ -45,7 +45,7 @@ pub fn sheet() -> Vec<(&'static str, Vec<Shortcut>)> {
         (&["E"], "Export the view"),
     ];
     let compare: Vec<Shortcut> = vec![(&["C"], "Add the case's next slide"), (&["X"], "Remove the slide in focus"), (&["L"], "Link or unlink the slides")];
-    let mut tools: Vec<Shortcut> = vec![(&["R"], "Measure"), (&["Esc"], "Back to panning")];
+    let mut tools: Vec<Shortcut> = vec![(&["R"], "Measure"), (&["T"], "Count cells"), (&["Esc"], "Back to panning")];
     if archive::FINDINGS {
         tools.extend([(&["A"][..], "Mark a finding"), (&["B"], "Outline a region"), (&["K"], "Next marker colour")]);
     }
@@ -203,7 +203,7 @@ fn viewer_key(s: &mut App, e: &KeyEvent, ch: Option<&str>, tx: &mut Tx) -> bool 
         Key::Home => s.step_to_end(false),
         Key::End => s.step_to_end(true),
         Key::Escape => {
-            if !s.clear_rulers() && s.tool != Tool::Pan {
+            if !s.clear_figures() && s.tool != Tool::Pan {
                 s.tool = Tool::Pan;
             }
         }
@@ -216,6 +216,7 @@ fn viewer_key(s: &mut App, e: &KeyEvent, ch: Option<&str>, tx: &mut Tx) -> bool 
             Some("=" | "+") => zoom_centre(s, 2f64.sqrt()),
             Some("-" | "_") => zoom_centre(s, 1.0 / 2f64.sqrt()),
             Some("r") => s.toggle_tool(Tool::Ruler),
+            Some("t") => s.toggle_tool(Tool::Count),
             Some("a") if Tool::Mark.available() => s.toggle_tool(Tool::Mark),
             Some("b") if Tool::Box.available() => s.toggle_tool(Tool::Box),
             Some("k") if archive::FINDINGS => s.ink = (s.ink + 1) % crate::annotations::PALETTE.len(),

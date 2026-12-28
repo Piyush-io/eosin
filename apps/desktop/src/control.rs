@@ -79,7 +79,7 @@ pub fn stop() {
 
 // ---- On the UI thread ----------------------------------------------------------------------
 
-/// Answers `cmd`, now or (for `wait` and `export`) once it's done. Whether the view changed.
+/// Answers `cmd`, now or (for `wait`, `export` and `count_cells`) once it's done. Whether the view changed.
 pub fn handle(s: &mut App, cmd: Command, tx: &mut Tx) -> bool {
     // A screen capture runs only once the reader allowed it; until then it waits (and the view
     // asks).
@@ -138,6 +138,7 @@ pub fn handle(s: &mut App, cmd: Command, tx: &mut Tx) -> bool {
             None => err("no viewer tab in front"),
         }),
         "measure" => Some(measure(s, &req)),
+        "count_cells" => count_cells(s, &req, cmd.reply.clone()),
         "zoom" => Some(zoom(s, &req)),
         "pan" => Some(pan(s, &req)),
         "fit" => Some(match s.tab() {
@@ -173,9 +174,10 @@ pub fn handle(s: &mut App, cmd: Command, tx: &mut Tx) -> bool {
         "tool" => Some(match str_arg(&req, "tool").as_deref() {
             Some("pan") => set_tool(s, Tool::Pan),
             Some("ruler" | "measure") => set_tool(s, Tool::Ruler),
+            Some("count") => set_tool(s, Tool::Count),
             Some("mark") => set_tool(s, Tool::Mark),
             Some("box" | "rect") => set_tool(s, Tool::Box),
-            _ => err("tool needs {tool: pan | ruler | mark | box}"),
+            _ => err("tool needs {tool: pan | ruler | count | mark | box}"),
         }),
         "adjust" => Some(adjust(s, &req)),
         "mark" | "annotate" => Some(annotate(s, &req, name == "mark")),
@@ -550,6 +552,9 @@ fn unsettled_reason(panes: &[&Pane], building: bool) -> String {
     if building {
         return "pyramid still building".into();
     }
+    if panes.iter().any(|p| p.cells.as_ref().is_some_and(|c| c.counting())) {
+        return "cells still being counted".into();
+    }
     "tiles still loading".into()
 }
 
@@ -638,6 +643,17 @@ fn measure(s: &mut App, req: &Value) -> Value {
     }
 }
 
+/// Counts the cells in a box; the reply comes when they are.
+fn count_cells(s: &mut App, req: &Value, reply: Sender<Value>) -> Option<Value> {
+    let i = match pane_index(s, req) {
+        Ok(i) => i,
+        Err(e) => return Some(e),
+    };
+    let (Some(a), Some(b)) = (point_arg(req, "from"), point_arg(req, "to")) else { return Some(err("count_cells needs {from: [x, y], to: [x, y]}")) };
+    crate::cells::start(s, i, a, b, Some(reply));
+    None
+}
+
 fn export(s: &mut App, req: &Value, reply: Sender<Value>) -> Option<Value> {
     let i = match pane_index(s, req) {
         Ok(i) => i,
@@ -681,6 +697,7 @@ fn pane_value(s: &App, p: &Pane) -> Value {
         "view": p.view,
         "building": p.building(),
         "ruler_um": p.ruler_length().and_then(|(um, _)| um),
+        "cells": p.cells.as_ref().map(|c| c.json()),
         "adjust": adjust_json(s.adjustment(&p.path)),
     })
 }

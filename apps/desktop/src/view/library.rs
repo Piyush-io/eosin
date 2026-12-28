@@ -1,9 +1,10 @@
 //! The library: the folder's cases down the side, the selected case's slides as cards. One
 //! press selects, a double press opens; ⌘-press picks slides to compare.
 
-use super::{empty, open_dialog, shell};
+use super::{open_dialog, shell};
 use crate::app::{App, Thumb};
 use crate::pane::Start;
+use crate::recent::Recent;
 use crate::theme::{self, CARD_THUMB_H, CARD_W, CASES_W, INSET, TOOLBAR_H};
 use rune::{El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -17,19 +18,38 @@ pub fn body(s: &App, k: &Kit) -> El {
     shell(k, Some(cases(s, k)), case_view(s, k), None)
 }
 
-/// Nothing open yet, or a folder with no slides: how to open something, and what was open lately.
+/// The mark, as one shape in whatever colour it is given: the slide's ends, the lens over it, and
+/// the cells in the lens (`assets/logo.svg`).
+static MARK: rune::Icon = rune::Icon { name: "eosin-mark", view: 1560.0, body: include_str!("../../assets/mark.svg.in") };
+
+/// Nothing open yet, or a folder with no slides: the mark, what was open lately as cards with a
+/// place to drop more beside them, and how to open something.
 fn start(s: &App, k: &Kit) -> El {
-    let line = s.library_error.clone().unwrap_or_else(|| "Open or drop a folder of slides, or a slide. Each subfolder is a case.".into());
+    let c = &k.c;
+    let first = s.recent.items().is_empty();
+    let line = s.library_error.clone().or_else(|| first.then(|| "Open a folder of slides, or a slide. Each subfolder is a case.".into()));
     let open = Button::new("Open…").variant(ButtonVariant::Neutral).shortcut("⌘O").on_press(|_: &mut App, tx: &mut Tx| open_dialog(tx)).build(k).key("open-first");
-    empty(k, &line, Some(col().items_center().gap(28.0).child(open).children(recent(s, k))))
+    let cards = s.recent.items().iter().enumerate().map(|(i, r)| recent_card(s, k, i, r)).chain([drop_card(k, first)]);
+    let grid = row().key("recent-cards").flex_wrap().gap(START_GAP).children(cards);
+    let columns = (s.recent.items().len() + 1).min(START_COLUMNS) as f32;
+    let recent = col().key("recent").max_w(columns * (START_W + START_GAP) - START_GAP).gap(8.0).children((!first).then(|| recent_head(k))).child(grid);
+    let content = col()
+        .items_center()
+        .gap(28.0)
+        .child(icon(&MARK, 132.0).color(c.layer_02))
+        .children(line.map(|l| text(l).font(k.ty.body).color(c.text_muted)))
+        .child(recent)
+        .child(open);
+    // Scrolls when the window is too low for it, and is centred when it isn't.
+    col().key("start").w_full().h_full().scroll(ScrollSpec::default()).child(col().w_full().min_h_frac(1.0).px(24.0).py(24.0).center().justify_center().child(content))
 }
 
-/// What was opened lately, newest first; a press opens it again.
-fn recent(s: &App, k: &Kit) -> Option<El> {
-    let c = &k.c;
-    if s.recent.items().is_empty() {
-        return None;
-    }
+const START_W: f32 = 168.0;
+const START_THUMB_H: f32 = 124.0;
+const START_GAP: f32 = 20.0;
+const START_COLUMNS: usize = 5;
+
+fn recent_head(k: &Kit) -> El {
     let clear = Button::new("Clear")
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
@@ -37,29 +57,61 @@ fn recent(s: &App, k: &Kit) -> Option<El> {
         .on_press(|s: &mut App, _: &mut Tx| s.recent.clear())
         .build(k)
         .key("recent-clear");
-    let head = row().w_full().pl(10.0).items_center().child(text("Recent").font(k.ty.small_medium).color(c.text_faint)).child(el().grow(1.0)).child(clear);
-    let rows = s.recent.items().iter().enumerate().map(|(i, r)| {
-        let item = r.clone();
-        row()
-            .key(format!("recent-{i}"))
-            .role("button")
-            .label(format!("Open {}", r.title()))
-            .w_full()
-            .h(32.0)
-            .px(10.0)
-            .radius(6.0)
-            .items_center()
-            .gap(10.0)
-            .hover(c.hover)
-            .on_press(move |s: &mut App| s.open_recent(&item))
-            .child(icon(if r.is_folder() { &ic::FOLDER } else { &ic::PHOTO }, 16.0).color(c.icon_faint))
-            .child(text(r.title()).font(k.ty.ui).color(c.text_base).truncate().max_w(RECENT_W * 0.6))
-            .child(text(r.place()).font(k.ty.small).color(c.text_faint).truncate().grow(1.0).min_w(0.0))
-    });
-    Some(col().key("recent").w(RECENT_W).gap(2.0).child(head).children(rows))
+    row().items_center().gap(8.0).child(text("Recent").font(k.ty.small_medium).color(k.c.text_faint)).child(clear)
 }
 
-const RECENT_W: f32 = 460.0;
+/// One thing opened lately: its picture (each slide's, side by side), name and folder. A press
+/// opens it again.
+fn recent_card(s: &App, k: &Kit, i: usize, r: &Recent) -> El {
+    let c = &k.c;
+    let item = r.clone();
+    let blank = |ic: &'static rune::Icon| el().grow(1.0).h_full().center().justify_center().child(icon(ic, 22.0).color(c.icon_faint));
+    let picture = row().w_full().h(START_THUMB_H).radius(8.0).clip_rounded(8.0).gap(2.0).fill(theme::canvas(k.dark));
+    let picture = if r.is_folder() {
+        picture.child(blank(&ic::FOLDER))
+    } else {
+        picture.children(r.paths().iter().map(|p| match s.thumbs.get(p) {
+            Some(Thumb::Ready(px)) => el().grow(1.0).min_w(0.0).h_full().pixels_fit(px, SurfaceFit::Fit),
+            _ => blank(&ic::PHOTO),
+        }))
+    };
+    start_card(k, format!("recent-{i}"), picture, r.title(), r.folder_name())
+        .label(format!("Open {}", r.title()))
+        .help(format!("{} in {}", r.title(), r.place()))
+        .on_press(move |s: &mut App| s.open_recent(&item))
+}
+
+/// Where to drop more, beside the recent ones; a press asks what to open.
+fn drop_card(k: &Kit, first: bool) -> El {
+    let c = &k.c;
+    let target = col()
+        .w_full()
+        .h(START_THUMB_H)
+        .radius(8.0)
+        .border(1.0, c.border_base)
+        .border_dash(4.0, 4.0)
+        .center()
+        .justify_center()
+        .gap(8.0)
+        .child(icon(&ic::DOWNLOAD, 18.0).color(c.icon_muted))
+        .child(text("Drop slides here").font(k.ty.small_medium).color(c.text_muted));
+    start_card(k, "drop-card".into(), target, if first { "Open one" } else { "Open another" }.into(), "or press ⌘O".into())
+        .label("Open a folder or slides")
+        .on_press(|_: &mut App, tx: &mut Tx| open_dialog(tx))
+}
+
+fn start_card(k: &Kit, key: String, picture: El, title: String, sub: String) -> El {
+    let c = &k.c;
+    col()
+        .key(key)
+        .role("button")
+        .w(START_W)
+        .gap(8.0)
+        .radius(8.0)
+        .hover(c.hover)
+        .child(picture)
+        .child(col().w_full().px(2.0).pb(4.0).gap(1.0).child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate()).child(text(sub).font(k.ty.small).color(c.text_faint).truncate()))
+}
 
 /// The case list, down the frame's side.
 fn cases(s: &App, k: &Kit) -> El {

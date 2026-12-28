@@ -3,11 +3,12 @@
 
 use super::viewer::Seat;
 use crate::annotations::PALETTE;
-use crate::app::{App, MAG_KEYS, Thumb, minimap_size};
+use crate::app::{App, MAG_KEYS, Thumb, Tool, minimap_size};
+use crate::cells::State;
 use crate::pane::{Pane, format_mag, format_um, scale_bar_um};
 use crate::theme::{self, chip, chip_fill, chip_label, chip_muted, chip_text};
 use rune::{Drag, El, Phase, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Spinner};
 use wsi_slide::TileSource;
 
 const EDGE: f32 = 12.0;
@@ -231,16 +232,66 @@ pub fn debug(s: &App, k: &Kit, p: &Pane) -> El {
         .inert()
 }
 
-/// The box being drawn, in the colour it will take.
-pub fn sketch(s: &App, p: &Pane) -> Option<El> {
+/// The box being drawn: an annotation's in the colour it will take, a count's in the accent.
+pub fn sketch(s: &App, k: &Kit, p: &Pane) -> Option<El> {
     let [a, b] = p.sketch?;
+    let ink = if s.tool == Tool::Count { theme::accent(k) } else { rune::Color::srgb(PALETTE[s.ink.min(PALETTE.len() - 1)].1) };
+    let [x, y, w, h] = on_screen(p, a, b)?;
+    Some(el().key("sketch").absolute(x, y).size(w, h).border(2.0, ink).fill(ink.alpha(0.08)).radius(2.0).inert())
+}
+
+/// The box between slide points `a` and `b`, `[x, y, w, h]` in the pane's points.
+fn on_screen(p: &Pane, a: [f64; 2], b: [f64; 2]) -> Option<[f32; 4]> {
     let c = p.camera?;
     let (q0, q1) = (c.slide_to_screen(p.view, a), c.slide_to_screen(p.view, b));
-    let (x0, y0) = (q0[0].min(q1[0]), q0[1].min(q1[1]));
+    let (x, y) = (q0[0].min(q1[0]), q0[1].min(q1[1]));
     let (w, h) = ((q0[0] - q1[0]).abs().max(1.0), (q0[1] - q1[1]).abs().max(1.0));
-    let ink = rune::Color::srgb(PALETTE[s.ink.min(PALETTE.len() - 1)].1);
-    Some(el().key("sketch").absolute(x0 as f32, y0 as f32).size(w as f32, h as f32).border(2.0, ink).fill(ink.alpha(0.08)).radius(2.0).inert())
+    Some([x as f32, y as f32, w as f32, h as f32])
 }
+
+/// The counted nuclei's outlines, in the world (they move with the tiles).
+pub fn cell_outlines(p: &Pane) -> Vec<El> {
+    let Some(State::Done(d)) = p.cells.as_ref().map(|c| &c.state) else { return Vec::new() };
+    let at = |v: f64| (v * p.ws) as f32;
+    d.outlines.iter().enumerate().map(|(i, s)| el().key(format!("cells-{i}")).absolute(at(s.rect[0]), at(s.rect[1])).size(at(s.rect[2]), at(s.rect[3])).pixels(&s.image)).collect()
+}
+
+/// The counted box and what it holds: under the box, or as near as the pane allows.
+pub fn cells(k: &Kit, p: &Pane) -> Option<El> {
+    let cells = p.cells.as_ref()?;
+    let [x0, y0, x1, y1] = cells.region;
+    let [x, y, w, h] = on_screen(p, [x0, y0], [x1, y1])?;
+    let (vw, vh) = (p.view[0] as f32, p.view[1] as f32);
+    if x > vw || y > vh || x + w < 0.0 || y + h < 0.0 {
+        return None;
+    }
+    let line = match &cells.state {
+        State::Counting => row().items_center().gap(8.0).child(Spinner::new().size(12.0).color(chip_muted()).essential(true).build(k)).child(chip_label("Counting cells", k)),
+        State::Done(d) => row().items_center().gap(8.0).child(chip_label(d.tally.line(), k)).child(text("Research use only").font(k.ty.small).color(chip_muted())),
+        State::Failed(e) => row().child(chip_label(e.clone(), k)),
+    };
+    let detail = match &cells.state {
+        State::Done(d) => d.tally.detail(),
+        _ => String::new(),
+    };
+    let (cx, cy) = chip_place([x, y, w, h], [vw, vh]);
+    let tag = chip(line).key("cells-chip").absolute(cx, cy);
+    let tag = if detail.is_empty() { tag } else { tag.help(detail) };
+    let frame = el().key("cells-box").absolute(x, y).size(w, h).border(1.5, theme::accent(k)).radius(2.0).inert();
+    Some(el().key("cells").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(frame).child(tag))
+}
+
+/// Where a box's chip goes: below its left corner, kept in the view and off the readouts at the
+/// view's foot.
+fn chip_place([x, y, _, h]: [f32; 4], [vw, vh]: [f32; 2]) -> (f32, f32) {
+    let right = (vw - CELLS_CHIP_W - EDGE).max(EDGE);
+    let foot = (vh - CELLS_CHIP_FOOT).max(EDGE);
+    (x.clamp(EDGE, right), (y + h + 8.0).clamp(EDGE, foot))
+}
+
+/// The chip's width at most, and the room it leaves below: a line of readouts, or two.
+const CELLS_CHIP_W: f32 = 330.0;
+const CELLS_CHIP_FOOT: f32 = 84.0;
 
 /// Marks and annotations, each in its colour: numbered points, boxes and lines with their labels.
 pub fn annotations(k: &Kit, p: &Pane, list: &[crate::annotations::Annotation]) -> Option<El> {
@@ -294,7 +345,15 @@ pub fn annotations(k: &Kit, p: &Pane, list: &[crate::annotations::Annotation]) -
 
 #[cfg(test)]
 mod tests {
-    use super::{ChipLayout, chip_layout};
+    use super::{ChipLayout, chip_layout, chip_place};
+
+    #[test]
+    fn a_counts_chip_stays_in_view() {
+        assert_eq!(chip_place([200.0, 100.0, 300.0, 200.0], [1000.0, 800.0]), (200.0, 308.0));
+        // A box past the view's foot and right edge.
+        assert_eq!(chip_place([900.0, 100.0, 300.0, 2000.0], [1000.0, 800.0]), (658.0, 716.0));
+        assert_eq!(chip_place([-500.0, -500.0, 100.0, 100.0], [200.0, 80.0]), (12.0, 12.0));
+    }
 
     #[test]
     fn readouts_stack_then_drop_presets_as_a_pane_narrows() {

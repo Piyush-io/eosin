@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/places", "crates/agents", "crates/slide", "crates/render", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
+members = ["crates/places", "crates/agents", "crates/slide", "crates/render", "crates/cells", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
 exclude = [".vendor-ref"]
 
 [workspace.package]
@@ -14,6 +14,7 @@ wsi-places = { path = "crates/places" }
 wsi-agents = { path = "crates/agents" }
 wsi-slide = { path = "crates/slide" }
 wsi-render = { path = "crates/render" }
+wsi-cells = { path = "crates/cells" }
 wsi-library = { path = "crates/library" }
 wsi-control = { path = "crates/control" }
 wsi-capture = { path = "crates/capture" }
@@ -31,4 +32,6 @@ opt-level = 2
 [profile.dev.package.wsi-slide]
 opt-level = 2
 [profile.dev.package.wsi-render]
+opt-level = 2
+[profile.dev.package.wsi-cells]
 opt-level = 2

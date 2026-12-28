@@ -5,6 +5,7 @@
 //! the pyramid level stays), and the world is moved and scaled by two `Live` values: a pan or a
 //! pinch changes only those, so the frame is the GPU moving textures it already has.
 
+use crate::cells::Cells;
 use crate::services::Opened;
 use rune::Live;
 use std::path::PathBuf;
@@ -66,6 +67,8 @@ pub struct Pane {
     pub start: Start,
     /// The pane's size in points (0 until laid out).
     pub view: [f64; 2],
+    /// Where the pane is in the window, in points.
+    pub at: [f64; 2],
     /// Screen position of the world's origin, and its scale: the live transform.
     pub offset: Live<[f32; 2]>,
     pub scale: Live<f32>,
@@ -78,8 +81,11 @@ pub struct Pane {
     pub fling: Option<[f64; 2]>,
     /// A measurement, both ends in slide points.
     pub ruler: Option<[[f64; 2]; 2]>,
-    /// A box being drawn (the Box tool), corners in slide points: saved on release.
+    /// A box being drawn (to count cells in, or the Box tool's), corners in slide points: used
+    /// on release.
     pub sketch: Option<[[f64; 2]; 2]>,
+    /// The cells counted in a box.
+    pub cells: Option<Cells>,
     /// When the pane asked for its slide, while the open hasn't come back.
     pub opening: Option<Instant>,
 }
@@ -133,6 +139,7 @@ impl Pane {
             camera: None,
             start,
             view: [0.0, 0.0],
+            at: [0.0, 0.0],
             offset: Live::new([0.0, 0.0]),
             scale: Live::new(1.0),
             mini: Live::new([0.0, 0.0, 0.0, 0.0]),
@@ -142,6 +149,7 @@ impl Pane {
             fling: None,
             ruler: None,
             sketch: None,
+            cells: None,
             opening: Some(Instant::now()),
         }
     }
@@ -306,10 +314,19 @@ impl Pane {
         1.0 / ((1u64 << level) as f64 * scale)
     }
 
-    /// Pushes the camera into the live transform and the minimap's rectangle.
-    pub fn sync_live(&self, mini_box: Option<[f64; 2]>) {
+    /// A device pixel in the world's points, at the scale the world is drawn now.
+    pub fn device_px(&self, scale: f64) -> f64 {
+        self.camera.map_or(0.0, |c| self.ws / (c.zoom * scale))
+    }
+
+    /// Pushes the camera into the live transform and the minimap's rectangle, on a screen of
+    /// `scale` device pixels a point.
+    pub fn sync_live(&self, mini_box: Option<[f64; 2]>, scale: f64) {
         let Some(c) = self.camera else { return };
-        let origin = c.slide_to_screen(self.view, [0.0, 0.0]);
+        let mut origin = c.slide_to_screen(self.view, [0.0, 0.0]);
+        if is_one_to_one(c.zoom, self.ws) {
+            origin = [on_grid(origin[0], self.at[0], scale), on_grid(origin[1], self.at[1], scale)];
+        }
         self.offset.set([origin[0] as f32, origin[1] as f32]);
         self.scale.set((c.zoom / self.ws) as f32);
         if let (Some(b), Some(size)) = (mini_box, self.size()) {
@@ -339,6 +356,17 @@ impl Opened {
         use wsi_slide::TileSource;
         self.slide.info()
     }
+}
+
+/// The tiles are drawn pixel for pixel: worth putting on the device's grid, where they are sharp
+/// (at any other scale they are resampled wherever they sit).
+fn is_one_to_one(zoom: f64, ws: f64) -> bool {
+    (zoom / ws - 1.0).abs() < 1e-6
+}
+
+/// `v` (points from a pane at `at`) moved to the nearest device pixel of the window.
+fn on_grid(v: f64, at: f64, scale: f64) -> f64 {
+    ((v + at) * scale).round() / scale - at
 }
 
 /// A pane is drawn once it is placed and sharp, and its slide has no pyramid still building.
@@ -398,15 +426,20 @@ pub fn format_um2(um2: f64) -> String {
     if mm2 >= 0.1 {
         return format!("{mm2:.2} mm²");
     }
-    let digits = format!("{:.0}", um2.max(0.0));
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    format!("{} µm²", grouped(um2.max(0.0).round() as u64))
+}
+
+/// A whole number with its thousands grouped: `62,689`.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, d) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push(',');
+            out.push(',');
         }
-        grouped.push(d);
+        out.push(d);
     }
-    format!("{grouped} µm²")
+    out
 }
 
 /// Device pixels a slide pixel spans at `zoom` (points a slide pixel) on a screen of `scale`,
@@ -438,6 +471,15 @@ mod tests {
         assert!(covers([15.0, 30.0, 990.0, 1970.0], size));
         assert!(!covers([100.0, 0.0, 1000.0, 2000.0], size));
         assert!(!covers([0.0, 0.0, 1000.0, 1500.0], size));
+    }
+
+    #[test]
+    fn one_to_one_tiles_sit_on_whole_device_pixels() {
+        // A pane a third of a point off the grid, on a 2x screen.
+        let at = 100.0 / 3.0;
+        let v = on_grid(-812.3, at, 2.0);
+        assert!((((v + at) * 2.0).fract()).abs() < 1e-9 && (v + 812.3).abs() <= 0.25);
+        assert!(is_one_to_one(0.5, 0.5) && !is_one_to_one(0.498, 0.5));
     }
 
     #[test]

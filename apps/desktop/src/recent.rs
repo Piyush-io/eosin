@@ -39,6 +39,11 @@ impl Recent {
         self.paths().iter().map(part).collect::<Vec<_>>().join(" | ")
     }
 
+    /// The name of the folder it's in.
+    pub fn folder_name(&self) -> String {
+        self.paths().first().and_then(|p| p.parent()?.file_name()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
     /// The folder it's in, from `~` when that's in the home folder.
     pub fn place(&self) -> String {
         let Some(dir) = self.paths().first().and_then(|p| p.parent()) else { return String::new() };
@@ -140,6 +145,17 @@ impl App {
         }
     }
 
+    /// Asks for the recent slides' pictures while the start screen shows, each once.
+    pub fn want_recent_thumbs(&mut self) {
+        if !self.at_start() {
+            return;
+        }
+        let paths: Vec<PathBuf> = self.recent.items().iter().filter(|r| !r.is_folder()).flat_map(|r| r.paths()).cloned().collect();
+        for p in paths {
+            self.want_thumb(&p);
+        }
+    }
+
     /// Whether the start screen shows: the library is in front with nothing in it.
     pub fn at_start(&self) -> bool {
         self.front == Front::Library && self.library.as_ref().is_none_or(|l| l.cases.is_empty())
@@ -195,6 +211,6 @@ mod tests {
     fn titles_name_the_folder_or_the_slides() {
         assert_eq!(Recent::Folder("/a/Study 1.2".into()).title(), "Study 1.2");
         let two = Recent::Slides(vec!["/a/AB-1001-HE.svs".into(), "/a/AB-1001-Ki67.svs".into()]);
-        assert_eq!((two.title().as_str(), two.place().as_str()), ("AB-1001-HE | AB-1001-Ki67", "/a"));
+        assert_eq!((two.title().as_str(), two.place().as_str(), two.folder_name().as_str()), ("AB-1001-HE | AB-1001-Ki67", "/a", "a"));
     }
 }

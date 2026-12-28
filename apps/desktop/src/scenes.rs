@@ -21,9 +21,11 @@ use wsi_render::Adjust;
 pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("library", |s| scene(s, library)),
     ("recent", |s| scene(s, recent)),
+    ("first", |s| scene(s, first)),
     ("drop", |s| scene(s, drop)),
     ("fit", |s| scene(s, fit)),
     ("x40", |s| scene(s, x40)),
+    ("cells", |s| scene(s, cells)),
     ("motic", |s| scene(s, motic)),
     ("compare", |s| scene(s, compare)),
     ("compare-x10", |s| scene(s, compare_x10)),
@@ -97,18 +99,30 @@ fn library(s: &mut App) {
     }
 }
 
-/// The start screen with a few things opened before (made-up names).
+/// The start screen with a few things opened before: the library's own slides, then made-up
+/// names (nothing there to picture).
 fn recent(s: &mut App) {
+    ensure_library(s);
+    let real: Vec<PathBuf> = s.library.iter().flat_map(|l| l.slides()).map(|e| e.path.clone()).take(2).collect();
     s.library = None;
+    s.recent.clear();
     let at = |p: &str| PathBuf::from("/Volumes/Slides").join(p);
-    for r in [
-        Recent::Slides(vec![at("Demo/AB-1002/AB-1002-HE.svs")]),
-        Recent::Slides(vec![at("Demo/AB-1001/AB-1001-HE.svs"), at("Demo/AB-1001/AB-1001-Ki67.svs")]),
-        Recent::Folder(at("Teaching set")),
-        Recent::Folder(at("Demo")),
-    ] {
-        s.recent.add(r);
+    s.recent.add(Recent::Folder(at("Demo")));
+    s.recent.add(Recent::Folder(at("Teaching set")));
+    s.recent.add(Recent::Slides(vec![at("Demo/AB-1001/AB-1001-HE.svs"), at("Demo/AB-1001/AB-1001-Ki67.svs")]));
+    if real.len() == 2 {
+        s.recent.add(Recent::Slides(real.clone()));
     }
+    for p in real {
+        s.recent.add(Recent::Slides(vec![p]));
+    }
+    s.want_recent_thumbs();
+}
+
+/// The start screen on a first launch.
+fn first(s: &mut App) {
+    s.library = None;
+    s.recent.clear();
 }
 
 /// Files from another app held over a slide.
@@ -123,6 +137,19 @@ fn fit(s: &mut App) {
 
 fn x40(s: &mut App) {
     open(s, &[&slide()], Start::Mag { mag: 40.0, at: at() });
+}
+
+/// 10x with the cells of a 0.6 × 0.4 mm box about the scene point counted.
+fn cells(s: &mut App) {
+    let Some((path, _, c)) = placed(s) else { return };
+    s.open_tab(std::slice::from_ref(&path), Start::Mag { mag: 10.0, at: at() });
+    s.tool = Tool::Count;
+    let Ok(o) = s.services.registry.open(&path) else { return };
+    let um = o.slide_info().mpp_mean().unwrap_or(0.25);
+    if let Some(p) = s.tab_mut().and_then(|t| t.panes.first_mut()) {
+        p.slide = Some(o);
+    }
+    crate::cells::start(s, 0, [c[0] - 300.0 / um, c[1] - 200.0 / um], [c[0] + 300.0 / um, c[1] + 200.0 / um], None);
 }
 
 fn motic(s: &mut App) {

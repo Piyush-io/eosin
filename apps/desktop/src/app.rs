@@ -36,6 +36,8 @@ pub enum Thumb {
 pub enum Tool {
     Pan,
     Ruler,
+    /// A drag draws a box, and the cells in it are counted.
+    Count,
     /// A press drops a numbered mark.
     Mark,
     /// A drag draws a box.
@@ -44,7 +46,7 @@ pub enum Tool {
 
 impl Tool {
     /// The tools in the toolbar's order.
-    pub const ALL: [Tool; 4] = [Tool::Pan, Tool::Ruler, Tool::Mark, Tool::Box];
+    pub const ALL: [Tool; 5] = [Tool::Pan, Tool::Ruler, Tool::Count, Tool::Mark, Tool::Box];
 
     /// Whether this tool draws annotations (and so takes a colour).
     pub fn annotates(self) -> bool {
@@ -284,6 +286,7 @@ impl App {
         if let Some(root) = app.cfg.library.clone() {
             app.load_library(&root);
         }
+        app.want_recent_thumbs();
         app
     }
 
@@ -386,11 +389,16 @@ impl App {
         }
         // A slide from outside the library (an agent's path) gets its thumbnail too: the minimap
         // and the tissue box that linked panes line up by come from it.
+        self.want_thumb(path);
+        p
+    }
+
+    /// Asks for a slide's thumbnail unless it was asked for before.
+    pub fn want_thumb(&mut self, path: &Path) {
         if !self.thumbs.contains_key(path) {
             self.thumbs.insert(path.to_path_buf(), Thumb::Loading);
             self.services.thumb(path);
         }
-        p
     }
 
     /// Opens slides in a new tab: one, or several side by side, linked.
@@ -445,6 +453,7 @@ impl App {
         self.release_slides();
         self.queue_builds();
         self.want_associated();
+        self.want_recent_thumbs();
     }
 
     /// Puts slide `path` in the focused pane, keeping the view where the slides line up.
@@ -674,12 +683,13 @@ impl App {
         }
     }
 
-    /// Clears the measurement on every pane of the front tab; whether there was one.
-    pub fn clear_rulers(&mut self) -> bool {
+    /// Clears the measurement and the cell count on every pane of the front tab; whether there was
+    /// one.
+    pub fn clear_figures(&mut self) -> bool {
         let Some(t) = self.tab_mut() else { return false };
         let mut had = false;
         for p in &mut t.panes {
-            had |= p.ruler.take().is_some();
+            had |= p.ruler.take().is_some() | p.cells.take().is_some();
         }
         had
     }
@@ -905,7 +915,7 @@ impl App {
         let mini = self.minimap_box_sizes();
         let tab = &self.tabs[ti];
         for (p, b) in tab.panes.iter().zip(mini) {
-            p.sync_live(b);
+            p.sync_live(b, scale);
         }
         self.observe_view();
         changed
@@ -1166,6 +1176,7 @@ impl App {
                         Err(e) => self.notify(format!("Couldn't build {}: {e}", path.file_name().map(|f| f.to_string_lossy()).unwrap_or_default())),
                     }
                 }
+                Landed::Cells(f) => crate::cells::land(self, f),
                 Landed::Swept { summary, swept } => self.disk_cache = Some((summary, swept)),
                 // An agent's export: it hears the result itself.
                 Landed::Exported { quiet: true, .. } => {}
@@ -1222,11 +1233,11 @@ impl App {
         changed
     }
 
-    /// The front tab shows every tile it wants, and nothing is on its way (for `--settle`).
+    /// The front tab shows every tile it wants, no count is running and nothing is on its way (for `--settle`).
     pub fn settled(&self) -> bool {
         let opening = self.tabs.iter().flat_map(|t| &t.panes).any(|p| p.slide.is_none() && p.error.is_none());
         let thumbs = self.thumbs.values().any(|t| matches!(t, Thumb::Loading));
-        let panes = self.tab().is_none_or(|t| t.panes.iter().all(Pane::drawn));
+        let panes = self.tab().is_none_or(|t| t.panes.iter().all(|p| p.drawn() && !p.cells.as_ref().is_some_and(|c| c.counting())));
         let info = self.panel == Some(Panel::Info) && self.tab().is_some_and(|t| !self.associated.contains_key(&t.focused().path));
         !opening && !thumbs && !info && panes && self.loader.idle()
     }

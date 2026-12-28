@@ -54,6 +54,7 @@ fn tool_name(t: Tool) -> (&'static str, &'static rune::Icon, &'static str) {
     match t {
         Tool::Pan => ("Pan", &ic::WINDOW_CURSOR, "Esc"),
         Tool::Ruler => ("Measure", &ic::PENCIL_LINE, "R"),
+        Tool::Count => ("Count cells", &ic::WORKSPACE_NEW, "T"),
         Tool::Mark => ("Mark a finding", &ic::PLUS, "A"),
         Tool::Box => ("Outline a region", &ic::OUTLINE_MAXIMIZE, "B"),
     }
@@ -219,7 +220,7 @@ fn rail(s: &App, k: &Kit) -> Option<El> {
 fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
     let panning = p.drag.is_some();
     let cursor = match s.tool {
-        Tool::Ruler | Tool::Mark | Tool::Box => Cursor::Default,
+        Tool::Ruler | Tool::Count | Tool::Mark | Tool::Box => Cursor::Default,
         Tool::Pan if panning => Cursor::Grabbing,
         Tool::Pan => Cursor::Grab,
     };
@@ -241,20 +242,16 @@ fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
     if let Some(e) = &p.error {
         return body.child(super::empty(k, &format!("Can't open this slide: {e}"), None));
     }
-    // The world: tiles in slide points times `ws`, moved and scaled by the live transform.
-    let ws = p.ws;
-    let tiles = p.plan.draw.iter().filter_map(|d| {
-        let t = s.textures.get(&d.key)?;
-        let [x, y, w, h] = d.rect;
-        let c = d.key.coord;
-        Some(el().key(format!("t{}-{}-{}-{}", d.key.slide, c.level, c.col, c.row)).absolute((x * ws) as f32, (y * ws) as f32).size((w * ws) as f32, (h * ws) as f32).pixels(&t.pixels))
-    });
-    let world = el().key(format!("world-{}", p.id)).absolute(0.0, 0.0).origin(0.0, 0.0).size(1.0, 1.0).live_offset(&p.offset).live_scale(&p.scale).children(tiles);
+    // The world: tiles in slide points times `ws`, moved and scaled by the live transform. Tiles
+    // aren't snapped to device pixels one by one (a zoom would shift them against each other);
+    // the world is, as one, where that keeps it crisp (`Pane::sync_live`).
+    let world = el().key(format!("world-{}", p.id)).absolute(0.0, 0.0).origin(0.0, 0.0).size(1.0, 1.0).pixel_snap(false).live_offset(&p.offset).live_scale(&p.scale).children(tiles(s, p)).children(overlays::cell_outlines(p));
     body = body.child(world);
     if archive::FINDINGS {
         body = body.children(overlays::annotations(k, p, s.annotations.cached(&p.path)));
-        body = body.children(overlays::sketch(s, p));
     }
+    body = body.children(overlays::sketch(s, k, p));
+    body = body.children(overlays::cells(k, p));
     body = body.children(overlays::ruler(k, p));
     body = body.children(overlays::pane_chips(s, k, i, p, seat));
     if s.show_minimap {
@@ -271,6 +268,27 @@ fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
     body
 }
 
+/// The pane's tiles, coarse level first. A tile's edge at a fraction of a device pixel is drawn
+/// part transparent, so where two tiles meet the canvas would show through as a hairline grid.
+/// Under each level lies a copy of its tiles moved one device pixel right and down: a seam shows
+/// the neighbouring tissue instead.
+fn tiles(s: &App, p: &Pane) -> Vec<El> {
+    let ws = p.ws;
+    let nudge = p.device_px(s.scale);
+    let mut out = Vec::with_capacity(p.plan.draw.len() * 2);
+    for level in p.plan.draw.chunk_by(|a, b| a.key.coord.level == b.key.coord.level) {
+        for (name, by) in [("u", nudge), ("t", 0.0)] {
+            out.extend(level.iter().filter_map(|d| {
+                let t = s.textures.get(&d.key)?;
+                let [x, y, w, h] = d.rect;
+                let c = d.key.coord;
+                Some(el().key(format!("{name}{}-{}-{}-{}", d.key.slide, c.level, c.col, c.row)).absolute((x * ws + by) as f32, (y * ws + by) as f32).size((w * ws) as f32, (h * ws) as f32).pixels(&t.pixels))
+            }));
+        }
+    }
+    out
+}
+
 // ---- Handlers ----------------------------------------------------------------------------------
 
 fn pane_mut(s: &mut App, i: usize) -> Option<&mut Pane> {
@@ -280,8 +298,8 @@ fn pane_mut(s: &mut App, i: usize) -> Option<&mut Pane> {
 /// After a camera change: the live transform moves; the view rebuilds only if the tiles drawn
 /// (or the overlays' figures) changed.
 fn moved(s: &mut App, tx: &mut Tx, figures_changed: bool) {
-    // A measurement is drawn in view points: it follows the image by rebuilding.
-    let figures_changed = figures_changed || s.tab().is_some_and(|t| t.panes.iter().any(|p| p.ruler.is_some() || p.sketch.is_some() || !s.annotations.cached(&p.path).is_empty()));
+    // A measurement or a count is drawn in view points: it follows the image by rebuilding.
+    let figures_changed = figures_changed || s.tab().is_some_and(|t| t.panes.iter().any(|p| p.ruler.is_some() || p.cells.is_some() || p.sketch.is_some() || !s.annotations.cached(&p.path).is_empty()));
     let changed = s.refresh();
     if changed || figures_changed {
         tx.instant();
@@ -292,8 +310,10 @@ fn moved(s: &mut App, tx: &mut Tx, figures_changed: bool) {
 
 fn layout(s: &mut App, i: usize, r: [f32; 4], tx: &mut Tx) {
     let Some(p) = pane_mut(s, i) else { return };
-    let size = [r[2] as f64, r[3] as f64];
-    if (size[0] - p.view[0]).abs() < 0.5 && (size[1] - p.view[1]).abs() < 0.5 {
+    let (at, size) = ([r[0] as f64, r[1] as f64], [r[2] as f64, r[3] as f64]);
+    let moved = at != p.at;
+    p.at = at;
+    if !moved && (size[0] - p.view[0]).abs() < 0.5 && (size[1] - p.view[1]).abs() < 0.5 {
         tx.live_only();
         return;
     }
@@ -344,7 +364,8 @@ fn drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
     let alone = tx.mods().alt;
     let primary = button == PointerButton::Primary;
     let ruler = s.tool == Tool::Ruler && primary;
-    let boxing = s.tool == Tool::Box && primary;
+    let tool = s.tool;
+    let boxing = matches!(tool, Tool::Box | Tool::Count) && primary;
     let ink = PALETTE[s.ink.min(PALETTE.len() - 1)].0;
     match d.phase {
         Phase::Down => {
@@ -418,9 +439,12 @@ fn drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         Phase::Up => {
             let Some(p) = pane_mut(s, i) else { return };
             if let Some([a, b]) = p.sketch.take() {
-                // A box big enough to mean one (a few screen points each way) is kept.
+                // A box big enough to mean one (a few screen points each way) counts.
                 let zoom = p.camera.map_or(1.0, |c| c.zoom);
-                if (a[0] - b[0]).abs() * zoom > 4.0 && (a[1] - b[1]).abs() * zoom > 4.0 {
+                let drawn = (a[0] - b[0]).abs() * zoom > 4.0 && (a[1] - b[1]).abs() * zoom > 4.0;
+                if drawn && tool == Tool::Count {
+                    crate::cells::start(s, i, a, b, None);
+                } else if drawn && tool == Tool::Box {
                     let path = p.path.clone();
                     match s.annotations.add(&path, crate::annotations::Kind::Rect, vec![a, b], String::new(), ink) {
                         Ok(a) => s.finding_added(&path, &a),

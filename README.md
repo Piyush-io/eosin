@@ -1,7 +1,7 @@
 # Eosin
 
 A native, fast viewer for whole-slide pathology images. Open a folder of cases, compare
-stains side by side, measure in microns. Slides stay on your machine.
+stains side by side, measure in microns, count cells. Slides stay on your machine.
 
 Eosin is written in Rust on [Rune](https://github.com/anomalyco/rune) (GPU UI, Metal on
 macOS) and reads slides through [OpenSlide](https://openslide.org) 4.
@@ -18,6 +18,25 @@ It is a research build. It is not a medical device and is not for diagnosis.
 Needs Apple silicon and macOS 13 or later.
 
 Windows and Linux: coming soon. The code builds for both (see [docs/platforms.md](docs/platforms.md)).
+
+## Count cells
+
+Press **T** and draw a box. Eosin outlines each nucleus and shows the count. On a brown (DAB)
+nuclear stain such as Ki-67 it also shows the percent positive. **Esc** clears it.
+
+This is an estimate for research use only. Look at the outlines before you use a number.
+
+Checked against public labelled images that were not used for tuning (errors are per image):
+
+| Stain | Images | Count, median error | Positive share, median error |
+|---|---|---|---|
+| Ki-67, breast ([DeepLIIF](https://zenodo.org/records/4751737)) | 66 | 14% | 4.8 points (12.9 at the 90th percentile) |
+| H&E, breast and brain ([Curie](https://zenodo.org/records/3552674)) | 34 | 15% (78% at the 90th percentile) | – |
+
+- It needs a slide with a pixel size, scanned at 0.75 µm a pixel or finer (about 20x).
+- One box holds up to 4 mm².
+- Thick, blurred or crowded tissue is counted less well.
+- The method is classical: it separates the dyes and finds the nuclei. It uses no trained model.
 
 ## Updates
 
@@ -81,6 +100,7 @@ Screenshots for an agent are allowed by the reader once per session.
 | `crates/agents` | what `eosin setup` installs, and the skill |
 | `crates/slide` | OpenSlide access, tile pyramid cache |
 | `crates/render` | tile loading and display adjustments |
+| `crates/cells` | counts nuclei, and how many are positive |
 | `crates/library` | cases and stains from folder and file names |
 | `crates/control` | the local control channel |
 | `crates/capture` | the viewing log (after Pathology-CoT) |

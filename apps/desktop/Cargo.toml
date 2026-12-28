@@ -1,6 +1,6 @@
 [package]
 name = "wsi-desktop"
-version = "0.1.4"
+version = "0.1.5"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -28,6 +28,7 @@ wsi-places.workspace = true
 wsi-agents.workspace = true
 wsi-slide.workspace = true
 wsi-render.workspace = true
+wsi-cells.workspace = true
 wsi-library.workspace = true
 wsi-control.workspace = true
 wsi-capture.workspace = true

@@ -205,6 +205,8 @@ pub enum Landed {
     /// A view exported as PNG (or not).
     /// `quiet`: asked for by an agent, which hears the result itself.
     Exported { path: PathBuf, result: Result<(), String>, quiet: bool },
+    /// The cells of a box counted (or not).
+    Cells(crate::cells::Finished),
     /// The disk cache was swept: what it holds now, and what went.
     Swept { summary: cache::Summary, swept: cache::Swept },
 }
