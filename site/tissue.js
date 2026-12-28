@@ -230,7 +230,10 @@ window.Tissue = (() => {
       return cv;
     }
 
-    return { w, h, glands, mask, render };
+    // The nuclei as drawn, for the counting demo: where each is, its outline, and whether a stain
+    // marks it.
+    const isPositive = (name, c) => Boolean(positive[name] && positive[name](c));
+    return { w, h, glands, mask, render, cells, outline: blob, isPositive };
   }
 
   return { make };

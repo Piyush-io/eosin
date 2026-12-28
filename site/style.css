@@ -261,7 +261,15 @@ input[type="range"]:focus-visible::-moz-range-thumb { background: var(--accent);
 .measure.is-in .ruler-end { opacity: 1; transition: opacity .3s 1.4s; }
 @media (prefers-reduced-motion: reduce) { .ruler-line { stroke-dashoffset: 0; } .ruler-end { opacity: 1; } }
 
-/* 7. Keys */
+/* 7. Count: the tissue, and over it the box, the outlines and the count (view/overlays.rs) */
+.count { grid-template-columns: 5fr 7fr; align-items: center; }
+.window.plain.counter { border-radius: 8px; }
+.counter .counter-tissue { display: block; }
+.window.plain .counter-marks { position: absolute; inset: 0; z-index: 2; inline-size: 100%; block-size: 100%; aspect-ratio: auto; filter: none; cursor: crosshair; touch-action: pan-y; }
+.counter .tally { left: 0; top: 0; z-index: 3; white-space: nowrap; }
+.later a { color: inherit; text-underline-offset: 3px; }
+
+/* 8. Keys */
 .keys { grid-template-columns: 5fr 7fr; align-items: start; }
 .sheet { display: grid; gap: 1.5rem; }
 .sheet .now { margin: 0; font: 300 clamp(1.25rem, 2.2vw, 1.75rem)/1.3 var(--serif); letter-spacing: -0.015em; min-block-size: 1.4em; }
@@ -271,7 +279,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { background: var(--accent);
 .sheet li .keycap { min-inline-size: 2.5rem; block-size: 2.5rem; font-size: .8125rem; transition: color .2s, border-color .2s; }
 .sheet li.is-on .keycap { color: var(--ink); border-color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
 
-/* 8. Agents */
+/* 9. Agents */
 .agents { grid-template-columns: 5fr 7fr; align-items: center; }
 .term pre { margin: 0; padding: 1rem 1.25rem 1.5rem; min-block-size: 16rem; overflow-x: auto; font: 400 .75rem/1.8 var(--mono); color: var(--soft); }
 .term .ln { display: block; min-block-size: 1.8em; white-space: pre; }
@@ -281,7 +289,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { background: var(--accent);
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .term .caret { animation: none; } }
 
-/* 9. Platforms */
+/* 10. Platforms */
 .platforms-piece { padding-block-end: clamp(2rem, 5vw, 4rem); }
 .platforms-piece { grid-template-columns: 5fr 7fr; align-items: start; }
 .built { display: grid; gap: 1.25rem; padding-block-start: .5rem; }
@@ -295,7 +303,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { background: var(--accent);
 .stack b { display: block; font-weight: 400; font-size: .9375rem; }
 .stack span { color: var(--muted); font-size: .8125rem; }
 
-/* 10. Closing: the field comes back; one statement in its middle. */
+/* 11. Closing: the field comes back; one statement in its middle. */
 .closing {
   display: grid; justify-items: center; align-content: center; gap: 1.5rem; text-align: center;
   min-block-size: min(88svh, 56rem); padding-block: clamp(6rem, 14vw, 10rem);
@@ -326,7 +334,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { background: var(--accent);
 
 /* Tablets and phones */
 @media (max-width: 860px) {
-  .library, .pyramid, .display, .compare, .keys, .agents, .measure-body, .platforms-piece { grid-template-columns: minmax(0, 1fr); }
+  .library, .pyramid, .display, .compare, .count, .keys, .agents, .measure-body, .platforms-piece { grid-template-columns: minmax(0, 1fr); }
   .display .copy { grid-row: auto; }
   .sliders { grid-template-columns: minmax(0, 1fr); }
   .stack { grid-template-columns: minmax(0, 1fr); gap: 1rem; }

@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-agents"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "dirs",
  "serde_json",
@@ -1610,7 +1610,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-capture"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-cells"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "png",
  "wsi-slide",
@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-cli"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "serde",
@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-control"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "interprocess",
  "serde_json",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "png",
  "rune",
@@ -1671,21 +1671,21 @@ dependencies = [
 
 [[package]]
 name = "wsi-library"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "wsi-places"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "wsi-render"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "png",
  "wsi-slide",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "wsi-slide"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "blake3",
  "jpeg-encoder",

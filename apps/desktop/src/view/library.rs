@@ -18,28 +18,33 @@ pub fn body(s: &App, k: &Kit) -> El {
     shell(k, Some(cases(s, k)), case_view(s, k), None)
 }
 
-/// The mark, as one shape in whatever colour it is given: the slide's ends, the lens over it, and
-/// the cells in the lens (`assets/logo.svg`).
-static MARK: rune::Icon = rune::Icon { name: "eosin-mark", view: 1560.0, body: include_str!("../../assets/mark.svg.in") };
+/// The app's name in marker lettering, 1365 × 750. The outlines are from the font Covered By Your
+/// Grace (Kimberly Geswein, SIL Open Font License 1.1), slanted and set close.
+static WORDMARK: rune::Icon = rune::Icon { name: "eosin-wordmark", view: 1365.0, body: include_str!("../../assets/wordmark.svg.in") };
+const WORDMARK_W: f32 = 180.0;
+const WORDMARK_H: f32 = 99.0;
 
-/// Nothing open yet, or a folder with no slides: the mark, what was open lately as cards with a
-/// place to drop more beside them, and how to open something.
+/// An icon is drawn on a square; the lettering fills the top of it, so the box is only that high.
+fn wordmark(k: &Kit) -> El {
+    el().size(WORDMARK_W, WORDMARK_H).role("img").label(crate::NAME).child(icon(&WORDMARK, WORDMARK_W).color(k.c.text_faint).absolute(0.0, 0.0))
+}
+
+/// Nothing open yet, or a folder with no slides: the app's name, and what was open lately as
+/// cards, the last one for opening something else.
 fn start(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let first = s.recent.items().is_empty();
     let line = s.library_error.clone().or_else(|| first.then(|| "Open a folder of slides, or a slide. Each subfolder is a case.".into()));
-    let open = Button::new("Open…").variant(ButtonVariant::Neutral).shortcut("⌘O").on_press(|_: &mut App, tx: &mut Tx| open_dialog(tx)).build(k).key("open-first");
-    let cards = s.recent.items().iter().enumerate().map(|(i, r)| recent_card(s, k, i, r)).chain([drop_card(k, first)]);
+    let cards = s.recent.items().iter().enumerate().map(|(i, r)| recent_card(s, k, i, r)).chain([open_card(k)]);
     let grid = row().key("recent-cards").flex_wrap().gap(START_GAP).children(cards);
     let columns = (s.recent.items().len() + 1).min(START_COLUMNS) as f32;
     let recent = col().key("recent").max_w(columns * (START_W + START_GAP) - START_GAP).gap(8.0).children((!first).then(|| recent_head(k))).child(grid);
     let content = col()
         .items_center()
         .gap(28.0)
-        .child(icon(&MARK, 132.0).color(c.layer_02))
+        .child(wordmark(k))
         .children(line.map(|l| text(l).font(k.ty.body).color(c.text_muted)))
-        .child(recent)
-        .child(open);
+        .child(recent);
     // Scrolls when the window is too low for it, and is centred when it isn't.
     col().key("start").w_full().h_full().scroll(ScrollSpec::default()).child(col().w_full().min_h_frac(1.0).px(24.0).py(24.0).center().justify_center().child(content))
 }
@@ -81,8 +86,8 @@ fn recent_card(s: &App, k: &Kit, i: usize, r: &Recent) -> El {
         .on_press(move |s: &mut App| s.open_recent(&item))
 }
 
-/// Where to drop more, beside the recent ones; a press asks what to open.
-fn drop_card(k: &Kit, first: bool) -> El {
+/// Opens something else, beside the recent ones: a press asks what, or it's dropped here.
+fn open_card(k: &Kit) -> El {
     let c = &k.c;
     let target = col()
         .w_full()
@@ -95,7 +100,7 @@ fn drop_card(k: &Kit, first: bool) -> El {
         .gap(8.0)
         .child(icon(&ic::DOWNLOAD, 18.0).color(c.icon_muted))
         .child(text("Drop slides here").font(k.ty.small_medium).color(c.text_muted));
-    start_card(k, "drop-card".into(), target, if first { "Open one" } else { "Open another" }.into(), "or press ⌘O".into())
+    start_card(k, "open-card".into(), target, "Open…".into(), "⌘O".into())
         .label("Open a folder or slides")
         .on_press(|_: &mut App, tx: &mut Tx| open_dialog(tx))
 }

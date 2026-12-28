@@ -395,13 +395,118 @@
     }, { rootMargin: "0px 0px -15% 0px" }).observe(sec);
   });
 
-  // ---- 7. Keys: each key lights up with what it does --------------------------------------
+  // ---- 7. Count: a box on the Ki-67 stain; the nuclei in it are outlined and counted -----------
+  // The count is the drawing's own: how many nuclei lie in the box, and how many it stained.
+  later(() => {
+    const fig = $("[data-count]"), base = $(".counter-tissue", fig), marks = $(".counter-marks", fig), tally = $(".tally", fig);
+    const ctx = marks.getContext("2d");
+    const W = 330, H = 220, STAIN = "ki67";
+    const RED = "#ff2d20", BLUE = "#00a8ff";
+    const inside = ([x0, y0, x1, y1]) => T.cells.filter((c) => c.x >= x0 && c.x < x1 && c.y >= y0 && c.y < y1);
+    const share = (cells) => cells.filter((c) => T.isPositive(STAIN, c)).length / Math.max(1, cells.length);
+    const first = (g) => [g.x - 80, g.y - 62, g.x + 70, g.y + 50];
+    // Open on a field with a fair mix of both.
+    const spot = stops.slice().sort((a, b) => Math.abs(share(inside(first(a))) - 0.3) - Math.abs(share(inside(first(b))) - 0.3))[0] || stop(0);
+    const origin = [spot.x - W / 2, spot.y - H / 2];
+
+    let box = first(spot), found = inside(box), grown = 0, swept = 0, drawing = false, run = 0;
+
+    function draw() {
+      const [w, , r] = fitCanvas(marks);
+      const k = w / W;                                     // canvas px a tissue px
+      const x1 = box[0] + (box[2] - box[0]) * grown, y1 = box[1] + (box[3] - box[1]) * grown;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, marks.width, marks.height);
+      ctx.setTransform(k, 0, 0, k, -origin[0] * k, -origin[1] * k);
+      const upTo = box[0] + (box[2] - box[0]) * swept;
+      const seen = found.filter((c) => c.x <= upTo);
+      ctx.lineWidth = (1.25 * r) / k;
+      for (const c of seen) {
+        ctx.strokeStyle = T.isPositive(STAIN, c) ? RED : BLUE;
+        T.outline(ctx, c, 1.25);
+        ctx.stroke();
+      }
+      const accent = getComputedStyle(root).getPropertyValue("--accent");
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = (1.5 * r) / k;
+      ctx.strokeRect(box[0], box[1], x1 - box[0], y1 - box[1]);
+      tally.hidden = swept === 0;
+      if (tally.hidden) return;
+      const n = seen.length;
+      tally.textContent = n ? `${n} ${n === 1 ? "cell" : "cells"} · ${(share(seen) * 100).toFixed(1)}% positive` : "No cells found";
+      const css = k / r, left = (box[0] - origin[0]) * css, top = (box[3] - origin[1]) * css + 8;
+      tally.style.left = `${clamp(left, 8, Math.max(8, marks.clientWidth - tally.offsetWidth - 8))}px`;
+      tally.style.top = `${clamp(top, 8, marks.clientHeight - tally.offsetHeight - 8)}px`;
+    }
+    function tissue() { cover(base, STAIN, [...origin, W, H]); draw(); }
+
+    // The box opens (unless it was drawn by hand), then the outlines sweep across it.
+    function play(open) {
+      cancelAnimationFrame(run);
+      if (still) { grown = swept = 1; draw(); return; }
+      const t0 = performance.now() + (open ? 0 : -700);
+      const tick = (now) => {
+        grown = ease(clamp((now - t0) / 700, 0, 1));
+        swept = clamp((now - t0 - 700) / 700, 0, 1);
+        draw();
+        if (swept < 1) run = requestAnimationFrame(tick);
+      };
+      run = requestAnimationFrame(tick);
+    }
+
+    let from = null;
+    const at = (e) => {
+      const b = marks.getBoundingClientRect();
+      return [origin[0] + clamp((e.clientX - b.left) / b.width, 0, 1) * W, origin[1] + clamp((e.clientY - b.top) / b.height, 0, 1) * H];
+    };
+    const before = () => ({ box, found });
+    let kept = before();
+    marks.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      from = at(e);
+      kept = before();
+      marks.setPointerCapture(e.pointerId);
+    });
+    marks.addEventListener("pointermove", (e) => {
+      if (!from) return;
+      const p = at(e);
+      if (!drawing && Math.hypot(p[0] - from[0], p[1] - from[1]) < 3) return;
+      drawing = true;
+      cancelAnimationFrame(run);
+      box = [Math.min(from[0], p[0]), Math.min(from[1], p[1]), Math.max(from[0], p[0]), Math.max(from[1], p[1])];
+      found = []; grown = 1; swept = 0;
+      draw();
+    });
+    const end = (e) => {
+      if (!from) return;
+      from = null;
+      if (!drawing) return;
+      drawing = false;
+      if (e.type === "pointercancel") { ({ box, found } = kept); swept = 1; draw(); return; }
+      found = inside(box);
+      play(false);
+    };
+    marks.addEventListener("pointerup", end);
+    marks.addEventListener("pointercancel", end);
+
+    tissue();
+    addEventListener("resize", tissue);
+    onTheme(draw);
+    if (still) { play(true); return; }
+    new IntersectionObserver(([e], o) => {
+      if (!e.isIntersecting) return;
+      o.disconnect();
+      if (!drawing) setTimeout(() => { if (!from && !swept) play(true); }, 300);
+    }, { rootMargin: "0px 0px -25% 0px" }).observe(fig);
+  });
+
+  // ---- 8. Keys: each key lights up with what it does --------------------------------------
   {
     const box = $("[data-keys]"), ul = $("ul", box), label = $("[data-key-label]");
     const keys = [
       ["↓", "Next slide of the case"], ["→", "Next case"], ["↩", "Open the selected slide"], ["⌘↑", "Back to the library"],
       ["1", "2.5x"], ["4", "20x"], ["5", "40x"], ["0", "Fit the slide"], ["+", "Zoom in"], ["M", "Minimap"],
-      ["C", "Add the case's next slide"], ["L", "Link or unlink the slides"], ["R", "Measure"], ["⇧C", "Display settings"],
+      ["C", "Add the case's next slide"], ["L", "Link or unlink the slides"], ["R", "Measure"], ["T", "Count cells"], ["⇧C", "Display settings"],
       ["E", "Export the view"], ["⌘\\", "Hide or show both side panels"], ["?", "Every shortcut"],
     ];
     for (const [k, what] of keys) {
@@ -424,7 +529,7 @@
     else whileVisible(box, () => { next(); timer = setInterval(next, 1500); }, () => clearInterval(timer));
   }
 
-  // ---- 8. Terminal: real commands, typed once ------------------------------------------------
+  // ---- 9. Terminal: real commands, typed once ------------------------------------------------
   {
     const box = $("[data-term]"), code = $("code", box);
     const lines = [

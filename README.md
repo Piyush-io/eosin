@@ -110,3 +110,5 @@ Screenshots for an agent are allowed by the reader once per session.
 ## License
 
 MIT. Release builds include OpenSlide (LGPL-2.1) as a separate library, with its license.
+
+The name on the start screen is drawn from the font Covered By Your Grace by Kimberly Geswein (SIL Open Font License 1.1).
