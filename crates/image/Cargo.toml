@@ -1,0 +1,7 @@
+[package]
+name = "wsi-image"
+version = "0.1.6"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A plain RGBA image and its resampling. No dependencies, so it also builds for WebAssembly."

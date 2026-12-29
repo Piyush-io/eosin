@@ -7,7 +7,7 @@ license.workspace = true
 description = "Counts nuclei in a stained region, and how many are positive for a brown (DAB) marker. No UI, no model."
 
 [dependencies]
-wsi-slide = { workspace = true }
+wsi-image = { workspace = true }
 
 [dev-dependencies]
 png = { workspace = true }

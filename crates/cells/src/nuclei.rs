@@ -147,7 +147,7 @@ impl Basins {
 }
 
 /// A Gaussian blur, edges repeated.
-fn blur(p: &Plane, sigma: f32) -> Plane {
+pub fn blur(p: &Plane, sigma: f32) -> Plane {
     let r = (sigma * 3.0).ceil() as usize;
     let mut kernel: Vec<f32> = (0..=2 * r).map(|i| (-((i as f32 - r as f32) / sigma).powi(2) * 0.5).exp()).collect();
     let total: f32 = kernel.iter().sum();

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use wsi_cells::{Cell, Settings, Stain, UM_PER_PX, count, guess};
-use wsi_slide::RgbaImage;
+use wsi_image::RgbaImage;
 
 const PANEL: u32 = 512;
 /// A found nucleus and a labelled one are the same within this distance, in microns.

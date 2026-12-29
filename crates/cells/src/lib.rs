@@ -6,13 +6,13 @@
 //! against labelled images.
 
 mod nuclei;
+mod outline;
 mod stain;
 
+pub use outline::Outline;
 pub use stain::{Stain, guess};
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use wsi_slide::RgbaImage;
+use wsi_image::RgbaImage;
 
 /// The pixel size regions are counted at, in microns (20x).
 pub const UM_PER_PX: f64 = 0.5;
@@ -70,6 +70,8 @@ pub struct Count {
     pub cells: Vec<Cell>,
     /// Pixels on a counted nucleus's outline, as `(pixel index, positive)`.
     pub outlines: Vec<(u32, bool)>,
+    /// Each cell's outline, in the order of `cells`.
+    pub shapes: Vec<Outline>,
 }
 
 impl Count {
@@ -90,6 +92,9 @@ impl Count {
 /// The part of an image to count, `[x0, y0, x1, y1]` in its pixels.
 pub type Area = [u32; 4];
 
+/// The smoothing under a nucleus's edge, in pixels: enough to lose the grain of its texture.
+const EDGE_SIGMA_PX: f32 = 1.0;
+
 /// Side of the blocks an area is counted in, each on a thread.
 const BLOCK: u32 = 1024;
 
@@ -98,27 +103,42 @@ const BLOCK: u32 = 1024;
 pub fn count(img: &RgbaImage, area: Area, stain: Stain, settings: &Settings) -> Count {
     let [x0, y0, x1, y1] = [area[0], area[1], area[2].min(img.width), area[3].min(img.height)];
     let blocks: Vec<Area> = (y0..y1).step_by(BLOCK as usize).flat_map(|y| (x0..x1).step_by(BLOCK as usize).map(move |x| [x, y, (x + BLOCK).min(x1), (y + BLOCK).min(y1)])).collect();
+    let mut all = Count { stain, cells: Vec::new(), outlines: Vec::new(), shapes: Vec::new() };
+    for part in each(&blocks, |block| count_block(img, *block, stain, settings)) {
+        all.cells.extend(part.cells);
+        all.outlines.extend(part.outlines);
+        all.shapes.extend(part.shapes);
+    }
+    all
+}
+
+/// `f` of each item, in their order, on this machine's threads.
+#[cfg(not(target_arch = "wasm32"))]
+fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
-    let done = Mutex::new(Vec::with_capacity(blocks.len()));
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(1).min(blocks.len());
+    let done = Mutex::new(Vec::with_capacity(items.len()));
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(1).min(items.len());
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                while let Some((i, block)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, blocks.get(i)?))) {
-                    let part = count_block(img, *block, stain, settings);
-                    done.lock().unwrap_or_else(|e| e.into_inner()).push((i, part));
+                while let Some((i, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
+                    let r = f(item);
+                    done.lock().unwrap_or_else(|e| e.into_inner()).push((i, r));
                 }
             });
         }
     });
-    let mut parts = done.into_inner().unwrap_or_else(|e| e.into_inner());
-    parts.sort_unstable_by_key(|(i, _)| *i);
-    let mut all = Count { stain, cells: Vec::new(), outlines: Vec::new() };
-    for (_, part) in parts {
-        all.cells.extend(part.cells);
-        all.outlines.extend(part.outlines);
-    }
-    all
+    let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    done.sort_unstable_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
+/// `f` of each item, in their order. WebAssembly has no threads to start.
+#[cfg(target_arch = "wasm32")]
+fn each<T, R>(items: &[T], f: impl Fn(&T) -> R) -> Vec<R> {
+    items.iter().map(f).collect()
 }
 
 /// Counts one block, seen with a margin so that each nucleus is whole in the block its centre
@@ -169,7 +189,10 @@ fn count_block(img: &RgbaImage, block: Area, stain: Stain, settings: &Settings) 
             outlines.push(((y as u32 + oy) * img.width + x as u32 + ox, cell.positive));
         }
     }
-    Count { stain, cells: cells.into_iter().flatten().collect(), outlines }
+    let soft = nuclei::blur(&densities.nuclei, EDGE_SIGMA_PX);
+    let shapes = outline::outlines(&found.labels, &soft, cells.len()).into_iter().zip(&cells).filter(|(_, c)| c.is_some());
+    let shapes = shapes.map(|(o, _)| Outline { points: o.points.iter().map(|p| [p[0] + ox as f32, p[1] + oy as f32]).collect(), ..o }).collect();
+    Count { stain, cells: cells.into_iter().flatten().collect(), outlines, shapes }
 }
 
 #[cfg(test)]
@@ -197,6 +220,10 @@ mod tests {
         assert_eq!((c.total(), c.positive()), (4, 1));
         assert_eq!(c.positive_percent(), Some(25.0));
         assert!(!c.outlines.is_empty());
+        assert_eq!(c.shapes.len(), c.cells.len());
+        for (cell, p) in c.cells.iter().zip(&c.shapes) {
+            assert!(p.rounded && p.points.iter().all(|p| (p[0] - cell.center[0]).hypot(p[1] - cell.center[1]) < 12.0), "each cell has its own outline");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/places", "crates/agents", "crates/slide", "crates/render", "crates/cells", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
+members = ["crates/places", "crates/agents", "crates/image", "crates/slide", "crates/render", "crates/cells", "crates/cells-wasm", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
 exclude = [".vendor-ref"]
 
 [workspace.package]
@@ -12,6 +12,7 @@ repository = "https://github.com/Piyush-io/eosin"
 [workspace.dependencies]
 wsi-places = { path = "crates/places" }
 wsi-agents = { path = "crates/agents" }
+wsi-image = { path = "crates/image" }
 wsi-slide = { path = "crates/slide" }
 wsi-render = { path = "crates/render" }
 wsi-cells = { path = "crates/cells" }
@@ -28,6 +29,8 @@ debug = "line-tables-only"
 
 # Tile decode and resampling are hot even in debug runs of the app.
 [profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.wsi-image]
 opt-level = 2
 [profile.dev.package.wsi-slide]
 opt-level = 2

@@ -1621,7 +1621,15 @@ name = "wsi-cells"
 version = "0.1.6"
 dependencies = [
  "png",
- "wsi-slide",
+ "wsi-image",
+]
+
+[[package]]
+name = "wsi-cells-wasm"
+version = "0.1.6"
+dependencies = [
+ "wsi-cells",
+ "wsi-image",
 ]
 
 [[package]]
@@ -1670,6 +1678,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wsi-image"
+version = "0.1.6"
+
+[[package]]
 name = "wsi-library"
 version = "0.1.6"
 dependencies = [
@@ -1703,6 +1715,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+ "wsi-image",
  "wsi-places",
  "zune-core",
  "zune-jpeg",

@@ -1,6 +1,6 @@
 //! Stains as optical density: what each pixel absorbs, and how much of that is each dye.
 
-use wsi_slide::RgbaImage;
+use wsi_image::RgbaImage;
 
 /// What a region is stained with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

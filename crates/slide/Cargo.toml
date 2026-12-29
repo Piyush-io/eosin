@@ -8,6 +8,7 @@ description = "Slide I/O: a uniform tile-source interface over OpenSlide, and a 
 
 [dependencies]
 wsi-places.workspace = true
+wsi-image.workspace = true
 # OpenSlide through its maintained bindings. No `image` feature: tiles stay plain RGBA buffers.
 # `openslide4` for a bounded per-slide decode cache (OpenSlide >= 4, which Homebrew ships).
 openslide-rs = { version = "3", default-features = false, features = ["openslide4"] }
