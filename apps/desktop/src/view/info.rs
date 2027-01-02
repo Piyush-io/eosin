@@ -66,6 +66,6 @@ fn associated(k: &Kit, images: &[(String, Pixels)]) -> El {
         col()
             .gap(6.0)
             .child(text(capitalise(name)).font(k.ty.small).color(k.c.text_faint))
-            .child(el().size(w, w / aspect.max(0.01)).radius(6.0).clip_rounded(6.0).fill(theme::canvas(k.dark)).pixels_fit(px, SurfaceFit::Fit))
+            .child(el().size(w, w / aspect.max(0.01)).radius(6.0).clip_rounded(6.0).fill(theme::canvas()).pixels_fit(px, SurfaceFit::Fit))
     }))
 }

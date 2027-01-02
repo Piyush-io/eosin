@@ -53,6 +53,8 @@ pub fn run() {
         ..AppSpec::new(NAME, WINDOW, app::init, view::view)
     };
     let a = rune::App::new(spec)
+        // Dark only: the slide is the brightest thing shown.
+        .color_scheme(rune::ColorScheme::Dark)
         .settle_ready(SETTLE, |s: &app::App| s.settled())
         .titlebar(rune::Titlebar::new(theme::TITLEBAR_H).traffic_lights(theme::TRAFFIC_LIGHTS.0, theme::TRAFFIC_LIGHTS.1))
         .on_key_capture(keys::dispatch)
@@ -71,8 +73,7 @@ pub fn run() {
     let handle = a.handle();
     let a = a.on_ready(move |_: &rune::WindowHandle| {
         update::first_frame();
-        handle.update(|s: &mut app::App, tx: &mut rune::Tx| {
-            tx.set_color_scheme(s.prefs.get().theme.scheme());
+        handle.update(|s: &mut app::App, _: &mut rune::Tx| {
             s.updater.start(s.prefs.get());
         });
         // The `eosin` command goes on the PATH, for people and agents (an installed app only).

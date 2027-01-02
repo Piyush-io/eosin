@@ -1,4 +1,4 @@
-//! The look: dark grey (or white) opaque surfaces told apart by shade, one blue, and the
+//! The look: dark grey opaque surfaces told apart by shade, one blue, and the
 //! window's measures. The controls are Rune Kit's, in this palette.
 
 use rune::{Color, El, TextStyle, el, text};
@@ -42,7 +42,7 @@ pub const STRIP: &str = "tabs-strip";
 /// The one accent: the focused pane's ring, and what is drawn over the slide.
 const BLUE: u32 = 0x3b5cf6;
 
-/// A surface's or a word's colour in each appearance.
+/// The colours of surfaces and words.
 struct Shades {
     /// The window, around the frames: the left column sits on it.
     window: u32,
@@ -69,7 +69,7 @@ struct Shades {
 
 /// Plain greys, each step plain to see: a near-black window, the lighter frames on it, then cards
 /// and what is selected; the slide's own ground is darker than all of them.
-const DARK: Shades = Shades {
+const SHADES: Shades = Shades {
     window: 0x0e0e0e,
     ground: 0x181818,
     raised: 0x242424,
@@ -85,38 +85,18 @@ const DARK: Shades = Shades {
     accent: 0xa2bcff,
 };
 
-const LIGHT_SHADES: Shades = Shades {
-    window: 0xf6f6f7,
-    ground: 0xffffff,
-    raised: 0xf5f5f5,
-    selected: 0xe7e7e9,
-    strong: 0xdddde0,
-    button: 0xe7e7e9,
-    bar: 0xffffff,
-    canvas: 0xe9e9eb,
-    text: 0x161616,
-    muted: 0x5c5c5c,
-    faint: 0x757575,
-    icon: 0x48484d,
-    accent: BLUE,
-};
-
-fn shades(dark: bool) -> &'static Shades {
-    if dark { &DARK } else { &LIGHT_SHADES }
-}
-
-/// Rune Kit in this palette, for the appearance and the window's blending (the base kit's
+/// Rune Kit in this palette, for the window's blending (the base kit's
 /// see-through tokens are solved for each).
-pub fn kit(dark: bool) -> &'static Kit {
-    static KITS: [[OnceLock<Kit>; 2]; 2] = [const { [const { OnceLock::new() }; 2] }; 2];
+pub fn kit() -> &'static Kit {
+    static KITS: [OnceLock<Kit>; 2] = [const { OnceLock::new() }; 2];
     let srgb = rune::theme::blends_srgb();
-    KITS[dark as usize][srgb as usize].get_or_init(|| build(dark))
+    KITS[srgb as usize].get_or_init(build)
 }
 
-fn build(dark: bool) -> Kit {
-    let s = shades(dark);
+fn build() -> Kit {
+    let s = &SHADES;
     let rgb = Color::srgb;
-    let mut k = rune_theme_opencode::kit(dark).clone();
+    let mut k = rune_theme_opencode::kit(true).clone();
     let c = &mut k.c;
     (c.page, c.bg_base, c.bg_deep) = (rgb(s.ground), rgb(s.ground), rgb(s.window));
     (c.layer_01, c.layer_02, c.layer_03) = (rgb(s.raised), rgb(s.selected), rgb(s.strong));
@@ -126,7 +106,7 @@ fn build(dark: bool) -> Kit {
     c.bg_button_neutral = rgb(s.button);
     // A pressed or picked control, and the front tab.
     c.pressed = rgb(s.selected);
-    c.hover = if dark { Color::WHITE.alpha(0.06) } else { Color::BLACK.alpha(0.04) };
+    c.hover = Color::WHITE.alpha(0.06);
     let inter = |size, weight, line| TextStyle::new(size, weight).lh(line);
     (k.ty.ui, k.ty.ui_medium) = (inter(13.0, 400.0, 20.0), inter(13.0, 500.0, 20.0));
     (k.ty.small, k.ty.small_medium) = (inter(12.0, 400.0, 16.0), inter(12.0, 500.0, 16.0));
@@ -142,8 +122,8 @@ fn build(dark: bool) -> Kit {
 
 /// Behind a slide: darker than any chrome, so the stained tissue and the slide's own white
 /// are what the eye lands on.
-pub fn canvas(dark: bool) -> Color {
-    Color::srgb(shades(dark).canvas)
+pub fn canvas() -> Color {
+    Color::srgb(SHADES.canvas)
 }
 
 /// The focused pane's ring, the measuring line, a counted box and the minimap's view: the one
@@ -159,7 +139,7 @@ pub fn tnum(e: El) -> El {
 
 /// Something floating over the slide: an opaque surface with the kit's floating shadow.
 pub fn float(k: &Kit, radius: f32, content: El) -> El {
-    k.elevate(content.radius(radius).fill(Color::srgb(shades(k.dark).bar)), &k.elevation.floating)
+    k.elevate(content.radius(radius).fill(Color::srgb(SHADES.bar)), &k.elevation.floating)
 }
 
 /// A chip of small figures over the image.

@@ -34,7 +34,6 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("consent", |s| scene(s, consent)),
     ("loose", |s| scene(s, loose)),
     ("settings", |s| scene(s, |s| settings(s, SettingsPage::General))),
-    ("appearance", |s| scene(s, |s| settings(s, SettingsPage::Appearance))),
     ("about", |s| scene(s, |s| settings(s, SettingsPage::About))),
     ("settings-search", |s| scene(s, settings_search)),
     ("keys", |s| scene(s, keys)),

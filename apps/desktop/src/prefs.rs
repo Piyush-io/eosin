@@ -5,49 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Light or dark, or as the system is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-impl Theme {
-    pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Theme::System => "System",
-            Theme::Light => "Light",
-            Theme::Dark => "Dark",
-        }
-    }
-
-    /// Whether the window is dark, on a system that is (`system_dark`) or isn't.
-    pub fn dark(self, system_dark: bool) -> bool {
-        match self {
-            Theme::System => system_dark,
-            other => other == Theme::Dark,
-        }
-    }
-
-    /// For what the system draws: the window's buttons and the menus.
-    pub fn scheme(self) -> rune::ColorScheme {
-        match self {
-            Theme::System => rune::ColorScheme::System,
-            Theme::Light => rune::ColorScheme::Light,
-            Theme::Dark => rune::ColorScheme::Dark,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    pub theme: Theme,
     pub minimap: bool,
     /// Build the zoomed-out views of every slide of an opened folder, not only of slides opened.
     pub prepare: bool,
@@ -57,7 +17,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { theme: Theme::System, minimap: true, prepare: true, check_updates: true, install_on_quit: true }
+        Prefs { minimap: true, prepare: true, check_updates: true, install_on_quit: true }
     }
 }
 
@@ -105,15 +65,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn choices_are_kept_and_a_file_may_lack_some() {
+    fn choices_are_kept_and_a_file_may_lack_some_or_have_old_ones() {
         let dir = std::env::temp_dir().join(format!("eosin-prefs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("settings.json");
         let mut store = Store::open(file.clone());
         assert_eq!(*store.get(), Prefs::default());
-        store.change(|p| p.theme = Theme::Dark).unwrap();
-        assert_eq!(Store::open(file.clone()).get().theme, Theme::Dark);
-        std::fs::write(&file, r#"{"minimap": false}"#).unwrap();
+        store.change(|p| p.prepare = false).unwrap();
+        assert!(!Store::open(file.clone()).get().prepare);
+        std::fs::write(&file, r#"{"theme": "light", "minimap": false}"#).unwrap();
         assert_eq!(*Store::open(file.clone()).get(), Prefs { minimap: false, ..Prefs::default() });
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(*Store::open(file).get(), Prefs::default());

@@ -7,11 +7,10 @@ mod shortcuts;
 use super::{library, rail};
 use crate::app::{App, SettingsPage as Page};
 use crate::icons;
-use crate::prefs::Theme;
 use crate::theme::TITLEBAR_H;
 use crate::update::Status;
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, Switch, TextInput};
 use wsi_slide::cache;
 
 /// The search field: the settings open with the cursor in it.
@@ -37,12 +36,11 @@ pub(super) struct Row {
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::General, Page::Appearance, Page::Shortcuts, Page::About];
+    const ALL: [Page; 3] = [Page::General, Page::Shortcuts, Page::About];
 
     fn title(self) -> &'static str {
         match self {
             Page::General => "General",
-            Page::Appearance => "Appearance",
             Page::Shortcuts => "Shortcuts",
             Page::About => "About",
         }
@@ -51,7 +49,6 @@ impl Page {
     fn icon(self) -> &'static Icon {
         match self {
             Page::General => &icons::DISPLAY,
-            Page::Appearance => &icons::APPEARANCE,
             Page::Shortcuts => &icons::KEYBOARD,
             Page::About => &icons::INFO,
         }
@@ -60,7 +57,6 @@ impl Page {
     fn groups(self, s: &App, k: &Kit) -> Vec<Group> {
         match self {
             Page::General => general(s, k),
-            Page::Appearance => appearance(s, k),
             Page::Shortcuts => shortcuts::groups(s, k),
             Page::About => Vec::new(),
         }
@@ -90,14 +86,12 @@ fn nav(s: &App, k: &Kit, open: Page) -> El {
     let go = |page: Page| -> fn(&mut App, &mut Tx) {
         match page {
             Page::General => |s, _| s.show_page(Page::General),
-            Page::Appearance => |s, _| s.show_page(Page::Appearance),
             Page::Shortcuts => |s, _| s.show_page(Page::Shortcuts),
             Page::About => |s, _| s.show_page(Page::About),
         }
     };
     let key = |page: Page| match page {
         Page::General => "settings-general",
-        Page::Appearance => "settings-appearance",
         Page::Shortcuts => "settings-shortcuts",
         Page::About => "settings-about",
     };
@@ -216,6 +210,7 @@ fn general(s: &App, k: &Kit) -> Vec<Group> {
         Group {
             name: "Slides",
             rows: vec![
+                setting(k, "Minimap", "The whole slide in a corner, and where you are on it", switch(k, "prefer-minimap", "Minimap", p.minimap, |p| p.minimap = !p.minimap)),
                 setting(k, "Prepare slides ahead", "Get every slide in a folder ready, not only the ones you open", switch(k, "prefer-prepare", "Prepare slides ahead", p.prepare, |p| p.prepare = !p.prepare)),
                 setting(
                     k,
@@ -234,27 +229,6 @@ fn general(s: &App, k: &Kit) -> Vec<Group> {
             ],
         },
         Group { name: "Agents", rows: vec![setting(k, "Set up agents", "Let coding agents on this Mac open and move through slides", button(k, "settings-agents", "Set up", false, crate::app::set_up_agents))] },
-    ]
-}
-
-fn appearance(s: &App, k: &Kit) -> Vec<Group> {
-    let p = s.prefs.get();
-    let at = Theme::ALL.iter().position(|t| *t == p.theme).expect("a theme");
-    let themes = SegmentedControl::new(&Theme::ALL.map(Theme::title), Some(at))
-        .segment_active_fill(at, k.c.layer_03)
-        .label("Theme")
-        .key("prefer-theme")
-        .fit()
-        .flat()
-        .on_pick(|s: &mut App, i, tx: &mut Tx| {
-            s.choose(|p| p.theme = Theme::ALL[i]);
-            tx.set_color_scheme(Theme::ALL[i].scheme());
-            tx.instant();
-        })
-        .build(k);
-    vec![
-        Group { name: "Window", rows: vec![setting(k, "Theme", "Light, dark, or as your Mac is", themes)] },
-        Group { name: "Slide", rows: vec![setting(k, "Minimap", "The whole slide in a corner, and where you are on it", switch(k, "prefer-minimap", "Minimap", p.minimap, |p| p.minimap = !p.minimap))] },
     ]
 }
 

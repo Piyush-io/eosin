@@ -71,7 +71,7 @@ fn recent_card(s: &App, k: &Kit, i: usize, r: &Recent) -> El {
     let c = &k.c;
     let item = r.clone();
     let blank = |glyph: &'static rune::Icon| el().grow(1.0).h_full().center().justify_center().child(icon(glyph, 22.0).color(c.icon_faint));
-    let picture = row().w_full().h(START_THUMB_H).radius(8.0).clip_rounded(8.0).gap(2.0).fill(theme::canvas(k.dark));
+    let picture = row().w_full().h(START_THUMB_H).radius(8.0).clip_rounded(8.0).gap(2.0).fill(theme::canvas());
     let picture = if r.is_folder() {
         picture.child(blank(&icons::FOLDER))
     } else {
@@ -93,7 +93,7 @@ fn open_card(s: &App, k: &Kit) -> El {
         .w_full()
         .h(START_THUMB_H)
         .radius(8.0)
-        .fill(theme::canvas(k.dark))
+        .fill(theme::canvas())
         .center()
         .justify_center()
         .gap(8.0)
@@ -191,7 +191,7 @@ fn card(s: &App, k: &Kit, ci: usize, i: usize, e: &wsi_library::SlideEntry) -> E
     let c = &k.c;
     let selected = s.sel == (ci, i);
     let picked = s.picked.contains(&e.path);
-    let thumb = el().key("thumb").w_full().h(CARD_THUMB_H).radius(8.0).clip_rounded(8.0).fill(theme::canvas(k.dark));
+    let thumb = el().key("thumb").w_full().h(CARD_THUMB_H).radius(8.0).clip_rounded(8.0).fill(theme::canvas());
     let thumb = match s.thumbs.get(&e.path) {
         Some(Thumb::Ready { whole: px, .. }) => thumb.pixels_fit(px, SurfaceFit::Fit),
         Some(Thumb::Unbuilt) => thumb.child(preparing(k, s.build_fraction(&e.path), 120.0)),

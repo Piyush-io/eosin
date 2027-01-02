@@ -33,13 +33,12 @@ pub(crate) struct Columns {
 const MESSAGE_FOOT: f32 = 2.0 * INSET + EDGE + BAR_H + EDGE;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let dark = s.prefs.get().theme.dark(cx.system_dark());
-    let k = theme::kit(dark);
+    let k = theme::kit();
     cx.help_look(rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact).help_look().fade(0.0, 0.08, 0.96));
     let insets = cx.chrome_insets();
     let Columns { rail, leading, actions, main, panel } = match s.front {
         Front::Library => library::columns(s, k),
-        Front::Viewer(_) => viewer::columns(s, k, dark, insets, cx.window_size().0),
+        Front::Viewer(_) => viewer::columns(s, k, insets, cx.window_size().0),
     };
     let top = topbar(s, k, insets, rail.is_some(), leading, actions, panel.is_some());
     let notice = s.notice.as_ref().map(|(msg, _)| {

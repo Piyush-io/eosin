@@ -5,7 +5,6 @@
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use wsi_desktop::app::{self, App, Front, SettingsPage};
 use wsi_desktop::pane::Start;
-use wsi_desktop::prefs::Theme;
 use wsi_desktop::keymap::{Command, Taken};
 use wsi_desktop::{keys, view};
 
@@ -128,20 +127,15 @@ fn shortcuts_change_in_the_settings() {
     for l in ["m", "i", "n", "i", "m"] {
         letter(&mut rt, l);
     }
-    assert!(rt.find("prefer-minimap").is_some() && rt.find("keys-row-minimap").is_some() && rt.find("prefer-theme").is_none());
-    rt.click("settings-appearance");
+    assert!(rt.find("prefer-minimap").is_some() && rt.find("keys-row-minimap").is_some() && rt.find("prefer-prepare").is_none());
+    rt.click("settings-general");
     rt.frame(0.0);
-    assert!(rt.state.settings_search.text.is_empty() && rt.find("prefer-theme").is_some());
+    assert!(rt.state.settings_search.text.is_empty() && rt.find("prefer-prepare").is_some());
 
-    // A switch and the theme change what they say.
+    // The switches change what they say.
     rt.click("prefer-minimap");
     rt.frame(0.0);
     assert!(!rt.state.prefs.get().minimap);
-    rt.click("segment1");
-    rt.frame(0.0);
-    assert_eq!(rt.state.prefs.get().theme, Theme::Light);
-    rt.click("settings-general");
-    rt.frame(0.0);
     rt.click("prefer-prepare");
     rt.frame(0.0);
     assert!(!rt.state.prefs.get().prepare);

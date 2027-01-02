@@ -40,7 +40,7 @@ Checked against public labelled images that were not used for tuning (errors are
 
 ## Settings and shortcuts
 
-Press **⌘,** for the settings: light or dark, the minimap, preparing slides ahead, updates, and
+Press **⌘,** for the settings: the minimap, preparing slides ahead, updates, and
 the storage that prepared slides take. **?** opens the shortcuts. Click one to give it other keys.
 
 ## Updates

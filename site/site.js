@@ -75,19 +75,7 @@
   // shows the screenshot's own pixels larger; it never draws a version of the app.
   {
     const fig = $("[data-shot]"), img = $("img", fig), cv = $("[data-loupe]", fig);
-    const source = $("source", fig);
-    const files = { dark: source.getAttribute("srcset"), light: img.getAttribute("src") };
-
-    // <picture> follows the system setting; the page toggle overrides it.
-    function pickShot() {
-      if (!root.dataset.theme) return;
-      const want = files[isDark() ? "dark" : "light"];
-      source.remove();
-      if (!img.src.endsWith(want)) img.src = want;
-    }
-    pickShot();
-    onTheme(pickShot);
-    // Until the screenshot files exist, show nothing rather than a broken image.
+    // Until the screenshot exists, show nothing rather than a broken image.
     const settle = () => { fig.hidden = !img.naturalWidth; };
     img.addEventListener("load", settle);
     img.addEventListener("error", settle);

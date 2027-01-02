@@ -123,7 +123,6 @@ impl Panel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
     General,
-    Appearance,
     Shortcuts,
     About,
 }

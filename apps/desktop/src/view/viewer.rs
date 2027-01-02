@@ -14,7 +14,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 use std::path::{Path, PathBuf};
 use wsi_control::archive;
 
-pub fn columns(s: &App, k: &Kit, dark: bool, insets: ChromeInsets, window_w: f32) -> Columns {
+pub fn columns(s: &App, k: &Kit, insets: ChromeInsets, window_w: f32) -> Columns {
     let t = s.tab().expect("a viewer tab is in front");
     // In a window too narrow for both side columns the panel, asked for last, has the room.
     let crowded = s.panel.is_some() && window_w < RAIL_W + VIEW_MIN_W + PANEL_W + 2.0 * INSET;
@@ -42,7 +42,7 @@ pub fn columns(s: &App, k: &Kit, dark: bool, insets: ChromeInsets, window_w: f32
         .w_full()
         .h_full()
         .gap(PANE_GAP)
-        .children(t.panes.iter().enumerate().map(|(i, p)| pane(s, k, dark, i, p, Seat { focused: i == t.focus, many, linked: t.linked, steps: steps(i), bar: under, raised })));
+        .children(t.panes.iter().enumerate().map(|(i, p)| pane(s, k, i, p, Seat { focused: i == t.focus, many, linked: t.linked, steps: steps(i), bar: under, raised })));
     let main = el()
         .key("viewer")
         .w_full()
@@ -191,7 +191,7 @@ fn slide_row(s: &App, k: &Kit, path: &Path, name: String, block: Option<String>)
 }
 
 fn slide_thumb(s: &App, k: &Kit, path: &Path) -> El {
-    let thumb = el().size(RAIL_THUMB, RAIL_THUMB).radius(6.0).clip_rounded(6.0).fill(theme::canvas(k.dark));
+    let thumb = el().size(RAIL_THUMB, RAIL_THUMB).radius(6.0).clip_rounded(6.0).fill(theme::canvas());
     match s.thumbs.get(path) {
         Some(Thumb::Ready { tile, .. }) => thumb.pixels(tile),
         Some(Thumb::Unbuilt) => {
@@ -213,7 +213,7 @@ fn slide_thumb(s: &App, k: &Kit, path: &Path) -> El {
     }
 }
 
-fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
+fn pane(s: &App, k: &Kit, i: usize, p: &Pane, seat: Seat) -> El {
     let panning = p.drag.is_some();
     let cursor = match s.tool {
         Tool::Ruler | Tool::Count | Tool::Mark | Tool::Box => Cursor::Default,
@@ -228,7 +228,7 @@ fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
         .clip_soft(0.0)
         .radius(PANE_RADIUS)
         .clip_rounded(PANE_RADIUS)
-        .fill(theme::canvas(dark))
+        .fill(theme::canvas())
         .cursor(cursor)
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| layout(s, i, r, tx))
         .on_wheel(move |s: &mut App, e: WheelEvent, tx: &mut Tx| wheel(s, i, e, tx))
