@@ -27,8 +27,7 @@ pub fn tissue_box(rgba: &[u8], width: u32, height: u32) -> Option<[f64; 4]> {
     let mut total = 0u64;
     for (row, line) in rows.iter_mut().zip(rgba.chunks_exact(w * 4)) {
         for (col, &[r, g, b, a]) in cols.iter_mut().zip(line.as_chunks::<4>().0) {
-            let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
-            if a > 0 && hi - lo >= MIN_CHROMA && lo <= MAX_BRIGHT {
+            if a > 0 && stained(r, g, b) {
                 *col += 1;
                 *row += 1;
                 total += 1;
@@ -41,6 +40,42 @@ pub fn tissue_box(rgba: &[u8], width: u32, height: u32) -> Option<[f64; 4]> {
     let (x0, x1) = trimmed_span(&cols, total);
     let (y0, y1) = trimmed_span(&rows, total);
     Some([x0 as f64 / w as f64, y0 as f64 / h as f64, (x1 + 1) as f64 / w as f64, (y1 + 1) as f64 / h as f64])
+}
+
+fn stained(r: u8, g: u8, b: u8) -> bool {
+    let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+    hi - lo >= MIN_CHROMA && lo <= MAX_BRIGHT
+}
+
+/// The square of `side` pixels (or the image's shorter side) with the most stain in it, by its
+/// top-left corner: what a small picture of the slide shows. The middle with no stain at all.
+pub fn densest_square(rgba: &[u8], width: u32, height: u32, side: u32) -> [u32; 2] {
+    let (w, h) = (width as usize, height as usize);
+    let side = (side as usize).min(w).min(h);
+    let middle = [(w - side) / 2, (h - side) / 2];
+    // The stain above and left of each pixel: any square's is four look-ups.
+    let mut sums = vec![0u64; (w + 1) * (h + 1)];
+    for (y, line) in rgba.chunks_exact(w.max(1) * 4).take(h).enumerate() {
+        let mut row = 0;
+        for (x, &[r, g, b, a]) in line.as_chunks::<4>().0.iter().enumerate() {
+            if a > 0 && stained(r, g, b) {
+                row += u64::from(255 - g);
+            }
+            sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+        }
+    }
+    let at = |x: usize, y: usize| sums[y * (w + 1) + x];
+    let stain = |[x, y]: [usize; 2]| at(x + side, y + side) + at(x, y) - at(x + side, y) - at(x, y + side);
+    let mut best = (stain(middle), middle);
+    for y in 0..=h - side {
+        for x in 0..=w - side {
+            let s = stain([x, y]);
+            if s > best.0 {
+                best = (s, [x, y]);
+            }
+        }
+    }
+    best.1.map(|v| v as u32)
 }
 
 /// The first and last index of `counts` once `TRIM` of `total` is cut from each end.
@@ -102,6 +137,16 @@ mod tests {
         for (got, want) in b.iter().zip(want) {
             assert!((got - want).abs() < 0.01, "{b:?}");
         }
+    }
+
+    #[test]
+    fn the_densest_square_holds_the_stain() {
+        let px = slide(400, 200, [300, 20, 360, 80]);
+        assert_eq!(densest_square(&px, 400, 200, 60), [300, 20]);
+        // Bare glass: the middle. A square larger than the image: all of its height.
+        let glass = vec![242u8; 400 * 200 * 4];
+        assert_eq!(densest_square(&glass, 400, 200, 60), [170, 70]);
+        assert_eq!(densest_square(&glass, 400, 200, 900), [100, 0]);
     }
 
     #[test]

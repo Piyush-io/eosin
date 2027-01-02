@@ -2,6 +2,7 @@
 //! between the panes' cameras and the tile loader. No view code here (see `view`).
 
 use crate::config::Config;
+use crate::keymap::Command;
 use crate::pane::{FLING_STOP, FLING_TAU, Pane, Start};
 use crate::recent::Recent;
 use crate::services::{Landed, Registry, Services};
@@ -14,7 +15,7 @@ use wsi_library::Library;
 use wsi_render::viewport::zoom_for_magnification;
 use wsi_render::{Adjust, TileKey, TileLoader, ViewRequest};
 
-/// Magnifications on keys 1 to 5.
+/// The magnifications that have keys (1 to 5, until changed).
 pub const MAG_KEYS: [f64; 5] = [2.5, 5.0, 10.0, 20.0, 40.0];
 /// Panes a compare view holds at most.
 pub const MAX_PANES: usize = 4;
@@ -25,7 +26,11 @@ pub const MINIMAP_MIN: f64 = 48.0;
 /// A thumbnail's state.
 pub enum Thumb {
     Loading,
-    Ready(Pixels),
+    Ready {
+        whole: Pixels,
+        /// A small square of its tissue, for the slide list.
+        tile: Pixels,
+    },
     /// The slide's pyramid isn't built yet: nothing cheap to show.
     Unbuilt,
     Failed(String),
@@ -103,15 +108,24 @@ impl Panel {
         }
     }
 
-    /// The key that opens it.
-    pub fn shortcut(self) -> &'static str {
+    /// The command that opens it.
+    pub fn command(self) -> Command {
         match self {
-            Panel::Info => "I",
-            Panel::Display => "⇧C",
-            Panel::Annotations => "N",
-            Panel::Ask => "/",
+            Panel::Info => Command::Info,
+            Panel::Display => Command::Display,
+            Panel::Annotations => Command::Findings,
+            Panel::Ask => Command::Ask,
         }
     }
+}
+
+/// The settings' pages, in their order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Appearance,
+    Shortcuts,
+    About,
 }
 
 /// What the focused pane shows, for the capture and observations.
@@ -177,9 +191,16 @@ pub struct App {
     pub adjust: HashMap<PathBuf, Adjust>,
     pub show_rail: bool,
     pub show_debug: bool,
-    pub show_minimap: bool,
-    /// The keyboard shortcuts sheet (`?`).
-    pub show_keys: bool,
+    /// What was chosen in the settings.
+    pub prefs: crate::prefs::Store,
+    /// The settings' page, while they are open (⌘,).
+    pub settings: Option<SettingsPage>,
+    /// What is searched for there.
+    pub settings_search: rune::TextEdit,
+    /// The command there that waits for new keys.
+    pub rebinding: Option<crate::keys::Rebinding>,
+    /// The keys that run each command.
+    pub keymap: crate::keymap::Keymap,
     /// What ⌘\ hid (the slide list shown, the panel open), to bring back on the next ⌘\.
     pub hidden_sides: Option<(bool, Option<Panel>)>,
     pub loader: TileLoader,
@@ -255,8 +276,11 @@ impl App {
             adjust: HashMap::new(),
             show_rail: true,
             show_debug,
-            show_minimap: true,
-            show_keys: false,
+            prefs: crate::prefs::Store::open(crate::prefs::default_file()),
+            settings: None,
+            settings_search: rune::TextEdit::default(),
+            rebinding: None,
+            keymap: crate::keymap::Keymap::open(crate::keymap::default_file()),
             hidden_sides: None,
             loader,
             services,
@@ -436,7 +460,21 @@ impl App {
         self.after_tab_change();
     }
 
+    /// Moves the tab at `from` to `to`; the one in front stays in front.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let front = self.tab().map(|t| t.id);
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        if let Some(i) = front.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
+            self.front = Front::Viewer(i);
+        }
+    }
+
     pub fn show(&mut self, front: Front) {
+        self.close_settings();
         self.front = front;
         self.after_tab_change();
     }
@@ -698,9 +736,10 @@ impl App {
     /// Hides the slide list and the panel together, leaving the slide alone in the frame. With
     /// neither shown, brings back what the last hide hid (else the slide list).
     pub fn toggle_sides(&mut self) {
-        if self.show_rail || self.panel.is_some() {
+        let listed = self.has_list();
+        if (self.show_rail && listed) || self.panel.is_some() {
             self.hidden_sides = Some((self.show_rail, self.panel));
-            self.show_rail = false;
+            self.show_rail &= !listed;
             self.panel = None;
         } else {
             let (rail, panel) = self.hidden_sides.take().unwrap_or((true, None));
@@ -738,6 +777,21 @@ impl App {
             self.adjust.remove(path);
         } else {
             self.adjust.insert(path.to_path_buf(), a);
+        }
+    }
+
+    /// Whether there is anything to choose from down the left: a slide on its own has no list.
+    pub fn has_list(&self) -> bool {
+        match self.front {
+            Front::Library => true,
+            Front::Viewer(i) => self.tabs[i].panes.len() > 1 || self.case_of(&self.tabs[i].focused().path).len() > 1,
+        }
+    }
+
+    /// Hides the list or brings it back, where there is one.
+    pub fn toggle_list(&mut self) {
+        if self.has_list() {
+            self.show_rail = !self.show_rail;
         }
     }
 
@@ -1096,6 +1150,31 @@ impl App {
         }
     }
 
+    /// Whether slides are prepared before they are opened (`WSI_PREBUILD=0` turns it off too).
+    fn prepares(&self) -> bool {
+        self.cfg.prebuild && self.prefs.get().prepare
+    }
+
+    /// Changes a choice of the settings, and does what it asks.
+    pub fn choose(&mut self, change: impl FnOnce(&mut crate::prefs::Prefs)) {
+        let before = self.prefs.get().clone();
+        if let Err(e) = self.prefs.change(change) {
+            self.notify(format!("Couldn't save the settings: {e}"));
+        }
+        self.updater.follow(self.prefs.get());
+        if self.prefs.get().prepare == before.prepare {
+            return;
+        }
+        if self.prepares() {
+            for (path, _) in self.thumbs.iter().filter(|(_, t)| matches!(t, Thumb::Unbuilt)) {
+                self.services.build(path, false);
+            }
+        } else {
+            self.services.drop_builds();
+            self.queue_builds();
+        }
+    }
+
     /// Queues builds: slides on screen first, then (when prebuilding) every unbuilt library slide.
     fn queue_builds(&mut self) {
         if let Some(t) = self.tab() {
@@ -1151,9 +1230,9 @@ impl App {
                         }
                     }
                     let thumb = match result {
-                        Ok(Some(img)) => Thumb::Ready(crate::services::pixels(img)),
+                        Ok(Some(p)) => Thumb::Ready { whole: crate::services::pixels(p.whole), tile: crate::services::pixels(p.tile) },
                         Ok(None) => {
-                            if self.cfg.prebuild {
+                            if self.prepares() {
                                 self.services.build(&path, false);
                             }
                             Thumb::Unbuilt
@@ -1284,6 +1363,12 @@ pub fn window_focus(s: &mut App, focused: bool, tx: &mut Tx) {
             s.notify(format!("Couldn't save the reading log: {e}"));
         }
     }
+    tx.instant();
+}
+
+/// "Settings…" in the app menu.
+pub fn show_settings(s: &mut App, tx: &mut Tx) {
+    s.open_settings(SettingsPage::General, tx);
     tx.instant();
 }
 

@@ -16,11 +16,14 @@ pub mod control;
 pub mod copilot;
 pub mod display;
 pub mod export;
+pub mod icons;
+pub mod keymap;
 pub mod keys;
 pub mod layer;
 pub mod link;
 pub mod observations;
 pub mod pane;
+pub mod prefs;
 pub mod recent;
 pub mod scenes;
 pub mod services;
@@ -60,6 +63,7 @@ pub fn run() {
             s.open_paths(paths);
             tx.instant();
         })
+        .menu_item(rune::MenuItem::new("Settings…", app::show_settings).id("settings").key_equivalent("cmd+,".parse().expect("keys")).keys_first())
         .menu_item(rune::MenuItem::new("Check for Updates…", app::check_for_updates).id("check-for-updates"))
         .menu_item(rune::MenuItem::new("Set Up Agents…", app::set_up_agents).id("set-up-agents"));
     // After the first frame: a waiting update supervisor hears the new version is up, and the
@@ -67,7 +71,10 @@ pub fn run() {
     let handle = a.handle();
     let a = a.on_ready(move |_: &rune::WindowHandle| {
         update::first_frame();
-        handle.update(|s: &mut app::App, _: &mut rune::Tx| s.updater.start());
+        handle.update(|s: &mut app::App, tx: &mut rune::Tx| {
+            tx.set_color_scheme(s.prefs.get().theme.scheme());
+            s.updater.start(s.prefs.get());
+        });
         // The `eosin` command goes on the PATH, for people and agents (an installed app only).
         std::thread::spawn(|| app::agent_machine().map(|m| wsi_agents::link_command(&m)));
     });

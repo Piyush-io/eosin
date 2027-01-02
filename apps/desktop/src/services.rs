@@ -185,6 +185,9 @@ impl<T: PartialEq> Queue<T> {
             g = self.ready.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
+    fn clear(&self) {
+        lock(&self.items).0.clear();
+    }
     fn close(&self) {
         lock(&self.items).1 = true;
         self.ready.notify_all();
@@ -197,7 +200,7 @@ pub enum Landed {
     Opened { path: PathBuf, result: Result<Arc<Opened>, String> },
     /// A thumbnail: `None` while the slide's pyramid isn't built; with the tissue's bounding
     /// box in it, as fractions of the slide (see [`wsi_render::tissue`]).
-    Thumb { path: PathBuf, result: Result<Option<RgbaImage>, String>, tissue: Option<[f64; 4]> },
+    Thumb { path: PathBuf, result: Result<Option<Pictures>, String>, tissue: Option<[f64; 4]> },
     /// A slide's label and macro images, for the info panel.
     Associated { path: PathBuf, images: Vec<(String, RgbaImage)> },
     /// A pyramid build finished (or failed).
@@ -220,6 +223,27 @@ enum Request {
 
 /// Thumbnails' longer side, in pixels (cards are at most about 240 points across on a 2x screen).
 pub const THUMB_SIDE: u32 = 480;
+
+/// The side of a slide's small square picture, in pixels (the slide list's, on a 2x screen).
+const TILE_SIDE: u32 = 2 * crate::theme::RAIL_THUMB as u32;
+/// How much of the tissue's shorter side the small picture shows.
+const TILE_SHARE: f64 = 0.7;
+
+/// A slide in pictures: all of it, and a small square of its tissue.
+pub struct Pictures {
+    pub whole: RgbaImage,
+    pub tile: RgbaImage,
+}
+
+/// Where the stain is densest, averaged down to the size it is drawn at: shrunk as it is drawn,
+/// it would break up into dots.
+fn tile(whole: &RgbaImage, tissue: Option<[f64; 4]>) -> RgbaImage {
+    let [x0, y0, x1, y1] = tissue.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let across = ((x1 - x0) * whole.width as f64).min((y1 - y0) * whole.height as f64);
+    let side = ((across * TILE_SHARE) as u32).max(TILE_SIDE).min(whole.width).min(whole.height);
+    let [x, y] = wsi_render::tissue::densest_square(&whole.data, whole.width, whole.height, side);
+    whole.crop(x, y, side, side).resize_area(TILE_SIDE, TILE_SIDE)
+}
 
 /// A decoded image as a Rune image. On the UI thread only: Rune's images belong to the thread
 /// that runs the view.
@@ -270,7 +294,7 @@ impl Services {
                                 if let CacheJob::Adopt(slides) = &job {
                                     cache::adopt(registry.cache_root(), slides, false);
                                 }
-                                sweep_cache(&registry)
+                                sweep_cache(&registry, job == CacheJob::Clear)
                             };
                             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
                                 Ok(Ok(l)) => inbox.push(l),
@@ -321,6 +345,16 @@ impl Services {
     /// Sweeps the disk cache again (in the background).
     pub fn sweep_cache(&self) {
         self.sweep.push(CacheJob::Sweep, false);
+    }
+
+    /// Empties the disk cache but for the slides open here (in the background).
+    pub fn clear_cache(&self) {
+        self.sweep.push(CacheJob::Clear, true);
+    }
+
+    /// Lets go of the builds that wait; the one running goes on.
+    pub fn drop_builds(&self) {
+        self.build.clear();
     }
 
     /// Claims old cache entries for `slides` (a library just opened), then sweeps; in the
@@ -411,18 +445,20 @@ fn spawn_opener(queue: Arc<Queue<Request>>, registry: Arc<Registry>, inbox: Arc<
 #[derive(PartialEq)]
 enum CacheJob {
     Sweep,
+    /// Remove every entry, but for the slides open here.
+    Clear,
     /// Claim old entries for these slides ([`cache::adopt`]), then sweep.
     Adopt(Vec<PathBuf>),
 }
 
 /// One housekeeping pass over the disk cache with the standard policy (orphans, unused entries,
-/// the budget), never touching a slide open here.
-fn sweep_cache(registry: &Registry) -> std::io::Result<Landed> {
+/// the budget), or of every entry (`all`), never touching a slide open here.
+fn sweep_cache(registry: &Registry, all: bool) -> std::io::Result<Landed> {
     let root = registry.cache_root();
     let protected = registry.cache_keys();
     let entries = cache::scan(root)?;
     let policy = cache::Policy::standard(root);
-    let plan = cache::plan(&entries, &policy, cache::now(), &protected);
+    let plan = if all { cache::plan_clear(&entries, None, root, &protected) } else { cache::plan(&entries, &policy, cache::now(), &protected) };
     let swept = cache::remove(&entries, &plan);
     let budget = policy.max_bytes.unwrap_or(cache::DEFAULT_MAX_BYTES);
     let summary = cache::summarize(&cache::scan(root)?, budget);
@@ -440,6 +476,7 @@ fn serve(registry: &Registry, req: Request) -> Option<Landed> {
                 None => Slide::open(&path, &registry.cache_root).map_err(|e| e.to_string()).and_then(|s| s.thumbnail(THUMB_SIDE).map_err(|e| e.to_string())),
             };
             let tissue = result.as_ref().ok().and_then(Option::as_ref).and_then(|img| wsi_render::tissue::tissue_box(&img.data, img.width, img.height));
+            let result = result.map(|img| img.map(|whole| Pictures { tile: tile(&whole, tissue), whole }));
             Landed::Thumb { path, result, tissue }
         }
         Request::Associated(path) => {

@@ -1,28 +1,67 @@
-//! A viewer tab: the case's slides down the side, the toolbar, one to four panes, and the info
-//! panel. Each pane draws its tiles in a world the live transform moves (`pane.rs`), so pans and
-//! flings never rebuild the view; a rebuild happens when the tiles drawn change.
+//! A viewer tab: the case's slides down the side, one to four panes with the tool bar over them,
+//! and the panel. Each pane draws its tiles in a world the live transform moves (`pane.rs`), so
+//! pans and flings never rebuild the view; a rebuild happens when the tiles drawn change.
 
-use super::{overlays, panel, shell};
+use super::{Columns, overlays, panel, rail, toolbar};
 use crate::annotations::PALETTE;
-use crate::app::{App, Front, Panel, Thumb, Tool};
+use crate::app::{App, Panel, Thumb, Tool};
+use crate::icons;
+use crate::keymap::Command;
 use crate::pane::{DragTrack, FLING_START, Pane};
-use crate::theme::{self, INSET, PANE_GAP, PANE_RADIUS, RAIL_THUMB, RAIL_W, TOOLBAR_H};
-use rune::{Cursor, Drag, El, GesturePhase, MagnifyEvent, Phase, PointerButton, ScrollSpec, SurfaceFit, Tx, WheelEvent, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl};
-use rune_theme_opencode::icons as ic;
+use crate::theme::{self, INSET, PANE_GAP, PANE_RADIUS, PANEL_W, RAIL_ROW_H, RAIL_THUMB, RAIL_W};
+use rune::{ChromeInsets, Cursor, Drag, El, GesturePhase, MagnifyEvent, Phase, PointerButton, Tx, WheelEvent, col, el, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use std::path::{Path, PathBuf};
 use wsi_control::archive;
 
-pub fn body(s: &App, k: &Kit, dark: bool) -> El {
-    let Front::Viewer(ti) = s.front else { unreachable!("a viewer tab is in front") };
-    let t = &s.tabs[ti];
-    let rail = s.show_rail.then(|| rail(s, k)).flatten();
-    let side = s.panel.map(|which| panel::panel(s, k, t.focused(), which));
+pub fn columns(s: &App, k: &Kit, dark: bool, insets: ChromeInsets, window_w: f32) -> Columns {
+    let t = s.tab().expect("a viewer tab is in front");
+    // In a window too narrow for both side columns the panel, asked for last, has the room.
+    let crowded = s.panel.is_some() && window_w < RAIL_W + VIEW_MIN_W + PANEL_W + 2.0 * INSET;
+    let listed = s.has_list();
+    let railed = listed && s.show_rail && !crowded;
+    // Without the column the top row has what it holds.
+    let leading = match railed {
+        true => Vec::new(),
+        false => (listed && !crowded).then(|| rail::toggle(s, k)).into_iter().chain([rail::to_library(s, k)]).collect(),
+    };
     let many = t.panes.len() > 1;
-    // Each pane is its own rounded card on the frame.
-    let panes = row().key(format!("panes-{}", t.id)).w_full().grow(1.0).min_h(0.0).gap(PANE_GAP).px(PANE_GAP).pb(PANE_GAP).children(t.panes.iter().enumerate().map(|(i, p)| pane(s, k, dark, i, p, Seat { focused: i == t.focus, many, linked: t.linked })));
-    let content = col().w_full().h_full().child(toolbar(s, k)).child(panes);
-    shell(k, rail, content, side)
+    // The panes' span across the window, as last laid out: the bar is centred on it.
+    let (first, last) = (&t.panes[0], &t.panes[t.panes.len() - 1]);
+    let span = [first.at[0] as f32, (last.at[0] + last.view[0]) as f32];
+    let room = span[1] - span[0];
+    let bar_w = toolbar::width(s, t, room);
+    // The magnifications are on the bar while they act on every pane, and it has room for them.
+    let alone = !toolbar::has_steps(s, t, room);
+    let steps = |i: usize| alone && (!t.linked || i == t.focus);
+    let bar_at = (span[0] + span[1] - bar_w) * 0.5;
+    let under = [bar_at, bar_at + bar_w];
+    let raised = t.panes.iter().enumerate().any(|(i, p)| overlays::behind_bar(p, steps(i), under));
+    let panes = row()
+        .key(format!("panes-{}", t.id))
+        .w_full()
+        .h_full()
+        .gap(PANE_GAP)
+        .children(t.panes.iter().enumerate().map(|(i, p)| pane(s, k, dark, i, p, Seat { focused: i == t.focus, many, linked: t.linked, steps: steps(i), bar: under, raised })));
+    let main = el()
+        .key("viewer")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(INSET)
+        .pb(INSET)
+        .child(el().key("viewer-stage").w_full().h_full().child(panes).children(toolbar::bar(s, k, room)));
+    Columns {
+        rail: railed.then(|| slides(s, k)),
+        leading,
+        actions: actions(s, k),
+        main,
+        panel: s.panel.map(|which| panel::panel(s, k, t.focused(), which, insets.trailing)),
+    }
 }
+
+/// The least width left to the slide between the two side columns.
+const VIEW_MIN_W: f32 = 300.0;
 
 /// Where a pane sits in its tab: what its overlays show depends on it.
 #[derive(Clone, Copy)]
@@ -31,190 +70,147 @@ pub struct Seat {
     /// More than one pane.
     pub many: bool,
     pub linked: bool,
+    /// The pane has the magnifications itself.
+    pub steps: bool,
+    /// The tool bar's left and right edges, across the window.
+    pub bar: [f32; 2],
+    /// The tab's readouts stand over the bar's line, all at one height: one of them has to.
+    pub raised: bool,
 }
 
-impl Seat {
-    /// Every pane shows its own magnification, scale bar and minimap: linked slides can sit at
-    /// different magnifications (each at least its whole-slide view). Linked panes zoom as one,
-    /// so the magnification presets show once, on the focused pane.
-    pub fn controls(self) -> bool {
-        !self.many || !self.linked || self.focused
-    }
-}
-
-fn tool_button(k: &Kit, key: &str, icon: &'static rune::Icon, help: &str, shortcut: &str, on: bool, f: fn(&mut App)) -> El {
-    IconButton::new(icon).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help(help.to_string()).shortcut(shortcut.to_string()).pressed(on).on_press(move |s: &mut App, tx: &mut Tx| {
-        f(s);
-        s.refresh();
-        tx.instant();
-    }).build(k).key(key.to_string())
-}
-
-fn tool_name(t: Tool) -> (&'static str, &'static rune::Icon, &'static str) {
-    match t {
-        Tool::Pan => ("Pan", &ic::WINDOW_CURSOR, "Esc"),
-        Tool::Ruler => ("Measure", &ic::PENCIL_LINE, "R"),
-        Tool::Count => ("Count cells", &ic::WORKSPACE_NEW, "T"),
-        Tool::Mark => ("Mark a finding", &ic::PLUS, "A"),
-        Tool::Box => ("Outline a region", &ic::OUTLINE_MAXIMIZE, "B"),
-    }
-}
-
-/// Three groups: what you're looking at (left), what a drag does (centre), what to show and
-/// do with it (right).
-fn toolbar(s: &App, k: &Kit) -> El {
-    let c = &k.c;
+/// The top row's buttons: what to show beside the slide and do with it. An open panel has its
+/// own tabs, so the buttons that open one go while it is.
+fn actions(s: &App, k: &Kit) -> Vec<El> {
     let t = s.tab().expect("a viewer tab");
-    let p = t.focused();
-    let entry = s.locate(&p.path).and_then(|at| s.entry(at));
-    let (title, sub) = match entry {
-        Some(e) => (e.name.label(), [e.name.case.clone(), e.name.block.as_ref().map(|b| format!("block {b}"))].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
-        None => (p.path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), String::new()),
-    };
-    let many = t.panes.len() > 1;
-    let leading = row()
-        .key("tb-lead")
-        .grow(1.0)
-        .min_w(0.0)
-        .items_center()
-        .gap(2.0)
-        .children(rail_case(s).is_some().then(|| tool_button(k, "t-rail", &ic::SIDEBAR, "Case slides", "S", s.show_rail, |s| s.show_rail = !s.show_rail)))
-        .child(row().px(8.0).gap(8.0).items_center().min_w(0.0).child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate()).child(text(sub).font(k.ty.small).color(c.text_faint).truncate()));
-    let shown = Tool::shown();
-    let picked = shown.iter().position(|x| *x == s.tool);
-    let names: Vec<_> = shown.iter().map(|x| (tool_name(*x).0, tool_name(*x).1)).collect();
-    let mut tools = SegmentedControl::icons_only(&names, picked).key("t-tools").label("Tool");
-    for (i, x) in shown.iter().enumerate() {
-        tools = tools.shortcut(i, tool_name(*x).2);
+    let linked = if t.linked { "Linked: panes move together (⌥-drag nudges one)" } else { "Unlinked: panes move alone" };
+    let mut out = vec![action(s, k, "t-split", &icons::COMPARE, "Compare: add the case's next slide (⌥-click a slide in the list for that one)", Command::Compare, false, |s, _| s.add_pane())];
+    if t.panes.len() > 1 {
+        out.push(action(s, k, "t-link", &icons::LINK, linked, Command::Link, t.linked, |s, _| s.toggle_link()));
     }
-    let tools = tools
-        .on_pick(move |s: &mut App, i: usize, tx: &mut Tx| {
-            s.tool = shown[i];
+    out.push(action(s, k, "t-mini", &icons::MINIMAP, "Minimap", Command::Minimap, s.prefs.get().minimap, |s, _| s.choose(|p| p.minimap = !p.minimap)));
+    out.push(action(s, k, "t-export", &icons::EXPORT, "Export view as PNG", Command::Export, false, crate::export::export_dialog));
+    if s.panel.is_none() {
+        out.extend(Panel::shown().into_iter().map(|which| {
+            let (glyph, help) = panel_look(which);
+            action(s, k, &format!("t-{}", which.title()), glyph, help, which.command(), false, move |s, _| s.open_panel(which))
+        }));
+    }
+    out
+}
+
+fn panel_look(which: Panel) -> (&'static rune::Icon, &'static str) {
+    match which {
+        Panel::Info => (&icons::INFO, "Slide info, label and macro"),
+        Panel::Display => (&icons::DISPLAY, "Display: brightness, contrast, gamma, saturation"),
+        Panel::Annotations => (&icons::FINDINGS, "Findings: marked points, regions and measurements"),
+        Panel::Ask => (&icons::ASK, "Ask about this case"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn action(s: &App, k: &Kit, key: &str, glyph: &'static rune::Icon, help: &str, command: Command, on: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .help(s.keymap.tip(help, command))
+        .pressed(on)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            f(s, tx);
+            s.refresh();
             tx.instant();
         })
-        .build(k);
-    let centre = row().key("tb-centre").items_center().gap(10.0).child(tools).children(s.tool.annotates().then(|| swatches(s, k)));
-    let panel_button = |key: &str, icon: &'static rune::Icon, help: &str, shortcut: &str, which: Panel| {
-        which.available().then(|| IconButton::new(icon).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help(help.to_string()).shortcut(shortcut.to_string()).pressed(s.panel == Some(which)).on_press(move |s: &mut App, tx: &mut Tx| {
-            s.toggle_panel(which);
-            tx.instant();
-        }).build(k).key(key.to_string()))
+        .build(k)
+        .key(key.to_string())
+}
+
+/// The focused slide's case in the library; a slide opened by itself has none.
+fn case_shown(s: &App) -> Option<&wsi_library::Case> {
+    let (case, _) = s.locate(&s.tab()?.focused().path)?;
+    s.library.as_ref()?.cases.get(case)
+}
+
+/// The case's slides, H&E first (or the tab's own, outside a library): a press shows one in the
+/// focused pane, ⌥-press adds it as a compare pane.
+fn slides(s: &App, k: &Kit) -> El {
+    let t = s.tab().expect("a viewer tab");
+    let case = case_shown(s);
+    let several = s.library.as_ref().is_some_and(|l| l.cases.len() > 1);
+    let head = rail::Head {
+        title: case.map_or_else(|| "Slides".into(), |c| c.name.clone()),
+        menu: (case.is_some() && several && rune::popup_menu_supported()).then_some(rail::Menu { key: CASE_MENU, help: "Show another case", open: case_menu }),
     };
-    let trailing = row()
-        .key("tb-trail")
-        .grow(1.0)
-        .min_w(0.0)
-        .justify_end()
-        .items_center()
-        .gap(2.0)
-        .child(tool_button(k, "t-split", &ic::SPLIT, "Compare: add the case's next slide (⌥-click a slide in the rail for that one)", "C", false, |s| s.add_pane()))
-        .children(many.then(|| tool_button(k, "t-link", &ic::LINK, if t.linked { "Linked: panes move together (⌥-drag nudges one)" } else { "Unlinked: panes move alone" }, "L", t.linked, |s| s.toggle_link())))
-        .child(tool_button(k, "t-mini", &ic::EYE, "Minimap", "M", s.show_minimap, |s| s.show_minimap = !s.show_minimap))
-        .children(panel_button("t-display", &ic::SLIDERS, "Display: brightness, contrast, gamma, saturation", "⇧C", Panel::Display))
-        .children(panel_button("t-notes", &ic::BULLET_LIST, "Findings: marked points, regions and measurements", "N", Panel::Annotations))
-        .children(panel_button("t-info", &ic::INFO, "Slide info, label and macro", "I", Panel::Info))
-        .children(panel_button("t-ask", &ic::COMMENT, "Ask about this case", "/", Panel::Ask))
-        .child(IconButton::new(&ic::DOWNLOAD).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Regular).help("Export view as PNG").shortcut("E").on_press(|s: &mut App, tx: &mut Tx| crate::export::export_dialog(s, tx)).build(k).key("t-export"));
-    row().key("toolbar").w_full().h(TOOLBAR_H).px(6.0).items_center().gap(12.0).child(leading).child(centre).child(trailing)
+    let rows: Vec<El> = match case {
+        Some(c) => c.slides.iter().map(|e| slide_row(s, k, &e.path, e.name.label(), e.name.block.clone())).collect(),
+        None => t.panes.iter().map(|p| slide_row(s, k, &p.path, p.path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), None)).collect(),
+    };
+    rail::column(s, k, head, rows)
 }
 
-/// The marker colours new findings take; the picked one ringed.
-pub fn swatches(s: &App, k: &Kit) -> El {
-    row().key("swatches").role("radiogroup").label("Marker colour").items_center().gap(4.0).children(PALETTE.iter().enumerate().map(|(i, (name, rgb))| {
-        let on = s.ink == i;
-        el().key(format!("ink-{name}"))
-            .role("radio")
-            .label(name.to_string())
-            .size(20.0, 20.0)
-            .radius(10.0)
-            .center()
-            .border(1.5, if on { k.c.text_base } else { rune::Color::TRANSPARENT })
-            .help(format!("{} marker  K", capitalise(name)))
-            .on_press(move |s: &mut App, tx: &mut Tx| {
-                s.ink = i;
-                tx.instant();
-            })
-            .child(el().size(12.0, 12.0).radius(6.0).fill(rune::Color::srgb(*rgb)))
-    }))
+const CASE_MENU: &str = "case-menu";
+
+/// The library's cases; picking one shows its first slide.
+fn case_menu(s: &mut App, tx: &mut Tx) {
+    let Some(lib) = &s.library else { return };
+    let now = case_shown(s).and_then(|c| lib.cases.iter().position(|x| std::ptr::eq(x, c))).unwrap_or_default();
+    let names: Vec<(String, String)> = lib.cases.iter().enumerate().map(|(i, c)| (i.to_string(), c.name.clone())).collect();
+    tx.popup_menu(rune::PopupMenu::picker(names, &now.to_string()), CASE_MENU, |s: &mut App, picked, tx| {
+        let first: Option<PathBuf> = picked.and_then(|i| s.entry((i.parse().ok()?, 0))).map(|e| e.path.clone());
+        if let Some(path) = first {
+            s.swap_slide(&path);
+            tx.instant();
+        }
+    });
 }
 
-fn capitalise(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
-
-/// The case the rail lists: the focused slide's, when it has other slides to choose. A slide
-/// opened outside the library has no case, and a one-slide case would only repeat the title.
-fn rail_case(s: &App) -> Option<&wsi_library::Case> {
-    let focused = &s.tab()?.focused().path;
-    s.locate(focused).and_then(|(ci, _)| s.library.as_ref()?.cases.get(ci)).filter(|case| case.slides.len() > 1)
-}
-
-/// The case's slides, H&E first: a press shows one in the focused pane, ⌥-press adds it as a
-/// compare pane. None when [`rail_case`] has no case.
-fn rail(s: &App, k: &Kit) -> Option<El> {
+fn slide_row(s: &App, k: &Kit, path: &Path, name: String, block: Option<String>) -> El {
     let c = &k.c;
     let t = s.tab().expect("a viewer tab");
-    let shown: Vec<&std::path::Path> = t.panes.iter().map(|p| p.path.as_path()).collect();
-    let focused = &t.focused().path;
-    let case = rail_case(s)?;
-    let items = case.slides.iter().map(|e| {
-        let on = e.path == *focused;
-        let other = !on && shown.contains(&e.path.as_path());
-        let path = e.path.clone();
-        let (tw, th) = RAIL_THUMB;
-        let thumb = el().w(tw).h(th).radius(4.0).fill(theme::canvas(k.dark));
-        let thumb = match s.thumbs.get(&e.path) {
-            Some(Thumb::Ready(px)) => thumb.pixels_fit(px, SurfaceFit::Fit),
-            Some(Thumb::Unbuilt) => {
-                let f = s.build_fraction(&e.path);
-                let help = super::library::preparing_help();
-                thumb.child(col().w_full().h_full().center().justify_center().gap(3.0).child(theme::tnum(text(f.map_or("…".into(), |f| format!("{:.0}%", f * 100.0))).font(k.ty.small).color(c.text_faint))).children(f.map(|f| super::library::progress_bar(k, f, tw - 16.0)))).help(help)
+    let on = t.focused().path == path;
+    let compared = !on && t.panes.iter().any(|p| p.path == path);
+    let go = path.to_path_buf();
+    let row = rail::entry(k, on)
+        .key(format!("rail-{}", path.display()))
+        .label(block.iter().fold(name.clone(), |n, b| format!("{n}, block {b}")))
+        .h(RAIL_ROW_H)
+        .padding((RAIL_ROW_H - RAIL_THUMB) * 0.5)
+        .pr(10.0)
+        .gap(10.0)
+        .help(if compared { "In compare · press to show here" } else { "Show here · ⌥ to compare beside" })
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            if tx.mods().alt {
+                s.add_pane_with(&go);
+            } else {
+                s.swap_slide(&go);
             }
-            Some(Thumb::Failed(why)) => thumb.help(why.clone()),
-            _ => thumb,
-        };
-        let block = e.name.block.as_ref().map(|b| format!("Block {b}"));
-        row()
-            .key(format!("rail-{}", e.stem))
-            .role("button")
-            .label(e.name.label())
-            .w_full()
-            .padding(5.0)
-            .gap(10.0)
-            .items_center()
-            .radius(8.0)
-            .fill(if on { c.layer_02 } else { rune::Color::TRANSPARENT })
-            .border(1.5, if on { theme::accent(k) } else if other { c.border_base } else { rune::Color::TRANSPARENT })
-            .hover(c.hover)
-            .help(if other { "In compare · press to show here" } else { "Show here · ⌥ to compare beside" })
-            .on_press(move |s: &mut App, tx: &mut Tx| {
-                if tx.mods().alt {
-                    s.add_pane_with(&path);
-                } else {
-                    s.swap_slide(&path);
-                }
-                tx.instant();
-            })
-            .child(thumb)
-            .child(
+            tx.instant();
+        })
+        .child(slide_thumb(s, k, path))
+        .child(text(name).font(k.ty.ui).color(if on { c.text_base } else { c.text_muted }).truncate().grow(1.0).min_w(0.0))
+        .children(block.map(|b| text(b).font(k.ty.small).color(c.text_faint)));
+    if compared { row.fill(c.layer_01) } else { row }
+}
+
+fn slide_thumb(s: &App, k: &Kit, path: &Path) -> El {
+    let thumb = el().size(RAIL_THUMB, RAIL_THUMB).radius(6.0).clip_rounded(6.0).fill(theme::canvas(k.dark));
+    match s.thumbs.get(path) {
+        Some(Thumb::Ready { tile, .. }) => thumb.pixels(tile),
+        Some(Thumb::Unbuilt) => {
+            let f = s.build_fraction(path);
+            let line = f.map_or("…".into(), |f| format!("{:.0}%", f * 100.0));
+            thumb.help(super::library::preparing_help()).child(
                 col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(text(e.name.label()).font(if on { k.ty.small_medium } else { k.ty.small }).color(if on { c.text_base } else { c.text_muted }).truncate())
-                    .children(block.map(|b| text(b).font(k.ty.small).color(c.text_faint).truncate())),
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .justify_center()
+                    .gap(3.0)
+                    .child(theme::tnum(text(line).font(k.ty.small).color(k.c.text_faint)))
+                    .children(f.map(|f| super::library::progress_bar(k, f, RAIL_THUMB - 12.0))),
             )
-    });
-    Some(
-        col()
-            .key("rail")
-            .w(RAIL_W)
-            .h_full()
-            .px(INSET)
-            .child(row().h(TOOLBAR_H).px(6.0).items_center().child(text(case.name.clone()).font(k.ty.small_medium).color(c.text_faint).truncate()))
-            .child(col().key("rail-list").w_full().grow(1.0).min_h(0.0).gap(2.0).scroll(ScrollSpec::default()).children(items)),
-    )
+        }
+        Some(Thumb::Failed(why)) => thumb.help(why.clone()),
+        _ => thumb,
+    }
 }
 
 fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
@@ -254,11 +250,11 @@ fn pane(s: &App, k: &Kit, dark: bool, i: usize, p: &Pane, seat: Seat) -> El {
     body = body.children(overlays::cells(k, p));
     body = body.children(overlays::ruler(k, p));
     body = body.children(overlays::pane_chips(s, k, i, p, seat));
-    if s.show_minimap {
+    if s.prefs.get().minimap {
         body = body.children(overlays::minimap(s, k, i, p));
     }
     body = body.children(overlays::building(s, k, p));
-    if s.show_debug && seat.controls() {
+    if s.show_debug && (seat.focused || !seat.linked) {
         body = body.child(overlays::debug(s, k, p));
     }
     // In compare, the focused pane is ringed (as QuPath's active viewer): keys and tools act on it.

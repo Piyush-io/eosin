@@ -507,7 +507,7 @@
       ["↓", "Next slide of the case"], ["→", "Next case"], ["↩", "Open the selected slide"], ["⌘↑", "Back to the library"],
       ["1", "2.5x"], ["4", "20x"], ["5", "40x"], ["0", "Fit the slide"], ["+", "Zoom in"], ["M", "Minimap"],
       ["C", "Add the case's next slide"], ["L", "Link or unlink the slides"], ["R", "Measure"], ["T", "Count cells"], ["⇧C", "Display settings"],
-      ["E", "Export the view"], ["⌘\\", "Hide or show both side panels"], ["?", "Every shortcut"],
+      ["E", "Export the view"], ["⌘\\", "Hide or show both side panels"], ["⌘,", "Settings"], ["?", "Every shortcut"],
     ];
     for (const [k, what] of keys) {
       const li = document.createElement("li");

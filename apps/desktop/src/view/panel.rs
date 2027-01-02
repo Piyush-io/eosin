@@ -2,33 +2,38 @@
 //! (Display: brightness, contrast, gamma, saturation), its findings (marked points, regions and
 //! measurements) with the observations (Findings), and questions about the case (Ask).
 
-use super::viewer::swatches;
+use super::toolbar::swatches;
 use super::{ask, info};
 use crate::annotations::{Annotation, Kind};
 use crate::app::{App, Panel};
+use crate::icons;
 use crate::observations::Observation;
 use crate::pane::{Pane, format_mag, format_um, format_um2};
-use crate::theme::{self, INFO_W, INSET, TOOLBAR_H};
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, Slider, TextInput};
+use crate::theme::{self, INSET, PANEL_W, TOPBAR_H};
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Slider, TextInput};
 use rune_theme_opencode::icons as ic;
 use wsi_render::Adjust;
 
-pub fn panel(s: &App, k: &Kit, p: &Pane, which: Panel) -> El {
-    let shown = Panel::shown();
-    let picked = shown.iter().position(|x| *x == which);
-    let titles: Vec<&str> = shown.iter().map(|p| p.title()).collect();
-    let mut tabs = SegmentedControl::new(&titles, picked).key("panel-tabs").label("Panel").as_tabs().width(None);
-    for (i, panel) in shown.iter().enumerate() {
-        tabs = tabs.shortcut(i, panel.shortcut());
-    }
-    let tabs = tabs
-        .on_pick(move |s: &mut App, i: usize, tx: &mut Tx| {
-            s.panel = Some(shown[i]);
-            s.want_associated();
+/// The panel's side padding: its tabs' fill and its words each keep to one line down the side.
+const PAD: f32 = 16.0;
+/// What the panel's content may be wide.
+pub(super) const CONTENT_W: f32 = PANEL_W - 2.0 * PAD;
+
+/// The panel; its top row keeps `trailing` points at its end for the window's own buttons (on
+/// Windows).
+pub fn panel(s: &App, k: &Kit, p: &Pane, which: Panel, trailing: f32) -> El {
+    let close = IconButton::new(&icons::CLOSE)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .help(s.keymap.tip("Close", which.command()))
+        .on_press(|s: &mut App, tx: &mut Tx| {
+            s.panel = None;
             tx.instant();
         })
-        .build(k);
+        .build(k)
+        .key("panel-close");
+    let tabs = row().key("panel-tabs").role("tablist").label("Panel").gap(2.0).children(Panel::shown().into_iter().map(|x| tab(s, k, x, x == which)));
     let content = match which {
         Panel::Info => info::body(s, k, p),
         Panel::Display => display(s, k, p),
@@ -39,12 +44,32 @@ pub fn panel(s: &App, k: &Kit, p: &Pane, which: Panel) -> El {
     let footer = (which == Panel::Ask).then(|| ask::footer(s, k));
     col()
         .key("side-panel")
-        .w(INFO_W)
+        .w(PANEL_W)
         .h_full()
-        .px(INSET)
-        .child(row().w_full().h(TOOLBAR_H).px(4.0).items_center().child(tabs))
-        .child(col().key(format!("panel-{}", which.title())).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().px(12.0).pt(8.0).pb(16.0).child(content)))
+        .child(row().key("panel-top").w_full().h(TOPBAR_H).pl(PAD - TAB_PAD).pr(INSET + trailing).items_center().window_drag().child(tabs).child(el().grow(1.0)).child(close))
+        .child(col().key(format!("panel-{}", which.title())).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().px(PAD).pt(4.0).pb(PAD).child(content)))
         .children(footer)
+}
+
+const TAB_PAD: f32 = 10.0;
+
+fn tab(s: &App, k: &Kit, which: Panel, on: bool) -> El {
+    row()
+        .key(format!("panel-tab-{}", which.title()))
+        .role("tab")
+        .label(which.title())
+        .h(28.0)
+        .px(TAB_PAD)
+        .items_center()
+        .radius(7.0)
+        .fill(if on { k.c.layer_02 } else { Color::TRANSPARENT })
+        .hover(k.c.hover)
+        .help(s.keymap.tip(which.title(), which.command()))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            s.open_panel(which);
+            tx.instant();
+        })
+        .child(text(which.title()).font(k.ty.ui).color(if on { k.c.text_base } else { k.c.text_muted }))
 }
 
 pub(super) fn heading(k: &Kit, s: impl Into<String>) -> El {
@@ -80,7 +105,7 @@ fn display(s: &App, k: &Kit, p: &Pane) -> El {
         col()
             .w_full()
             .gap(4.0)
-            .child(row().w_full().items_center().child(text(ctl.name).font(k.ty.small).color(c.text_base)).child(el().grow(1.0)).child(theme::tnum(text((ctl.show)(value)).font(k.ty.small).color(c.text_faint))))
+            .child(row().w_full().items_center().child(text(ctl.name).font(k.ty.ui).color(c.text_muted)).child(el().grow(1.0)).child(theme::tnum(text((ctl.show)(value)).font(k.ty.ui).color(c.text_base))))
             .child(
                 Slider::new(format!("adjust-{}", ctl.key), value)
                     .range(ctl.range.0..=ctl.range.1)
@@ -102,7 +127,7 @@ fn display(s: &App, k: &Kit, p: &Pane) -> El {
     });
     let path = p.path.clone();
     let reset = Button::new("Reset")
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::Neutral)
         .control_size(ControlSize::Small)
         .disabled(now.is_none())
         .help("Show the slide as scanned")

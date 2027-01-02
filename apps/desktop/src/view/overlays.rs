@@ -1,142 +1,107 @@
 //! What sits over a pane's image: its magnification and scale bar, the minimap, the measuring
 //! line, a pyramid build's progress and the debug readout. Small, quiet, out of the image's way.
 
+use super::toolbar;
 use super::viewer::Seat;
 use crate::annotations::PALETTE;
-use crate::app::{App, MAG_KEYS, Thumb, Tool, minimap_size};
+use crate::app::{App, Thumb, Tool, minimap_size};
 use crate::cells::State;
 use crate::pane::{Pane, format_mag, format_um, scale_bar_um};
-use crate::theme::{self, chip, chip_fill, chip_label, chip_muted, chip_text};
+use crate::theme::{self, BAR_H, EDGE, chip, chip_label};
 use rune::{Drag, El, Phase, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{Kit, Spinner};
 use wsi_slide::TileSource;
 
-const EDGE: f32 = 12.0;
 /// The longest a scale bar may be, in points.
-const SCALE_BAR_MAX: f64 = 120.0;
+const SCALE_BAR_MAX: f64 = 80.0;
 
-/// The slide's name when panes are compared (top left); magnification, its presets and the scale
-/// bar (bottom left) on every pane; the presets where the pane shows controls.
+/// On every pane: the slide's name when panes are compared (top left), and the magnification
+/// with the scale bar (at the foot, clear of the tool bar), under the magnifications to go to where
+/// the pane has them itself.
 pub fn pane_chips(s: &App, k: &Kit, i: usize, p: &Pane, seat: Seat) -> Vec<El> {
     let mut out = Vec::new();
     if p.slide.is_none() || p.camera.is_none() {
         return out;
     }
     if seat.many {
-        let name = s.locate(&p.path).and_then(|at| s.entry(at)).map_or_else(|| p.path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), |e| e.name.label());
-        let label = text(name).font(k.ty.small_medium).color(if seat.focused { chip_text() } else { chip_muted() });
-        out.push(el().key("pane-name").pin(Some(EDGE), Some(EDGE), None, None).child(chip(label)));
+        let name = s.locate(&p.path).and_then(|at| s.entry(at)).map_or_else(
+            || p.path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+            super::stain_and_block,
+        );
+        let label = text(name).font(k.ty.small_medium).color(if seat.focused { k.c.text_base } else { k.c.text_muted });
+        out.push(el().key("pane-name").pin(Some(EDGE), Some(EDGE), None, None).child(chip(k, label)));
     }
-    let now = p.magnification(s.scale);
-    let mag = now.map_or_else(|| "–".to_string(), format_mag);
     let scanned = match p.slide.as_ref().and_then(|o| o.slide_info().objective_source) {
         Some(src) => format!("Magnification (scanned at {}, from the {})", p.objective().map(format_mag).unwrap_or_default(), src.label()),
         None => "Magnification (objective inferred from the pixel size)".into(),
     };
-    let mag_chip = chip(chip_label(mag, k)).help(match p.digital_zoom(s.scale) {
+    let mag = chip_label(k, p.magnification(s.scale).map_or_else(|| "–".to_string(), format_mag)).help(match p.digital_zoom(s.scale) {
         Some(d) => format!("{scanned}. Digital zoom: each scanned pixel is {d:.1} screen pixels across, so there is no more detail"),
         None => scanned,
     });
-    let mut bar_w = UNCALIBRATED_W;
-    let bar = match p.um_per_point() {
+    let scale = match p.um_per_point() {
         Some(upp) => {
             let um = scale_bar_um(upp, SCALE_BAR_MAX);
             let w = (um / upp) as f32;
-            bar_w = w + BAR_LABEL_W;
             let src = p.slide.as_ref().and_then(|o| o.slide_info().mpp_source).map_or("", |m| m.label());
-            chip(row().items_center().gap(8.0).child(el().w(w).h(3.0).radius(1.5).fill(chip_text())).child(chip_label(format_um(um), k))).help(format!("{:.4} µm per pixel, from the {src}", p.mpp().unwrap_or(0.0)))
+            let bar = row().items_center().gap(8.0).child(el().w(w).h(2.0).radius(1.0).fill(k.c.text_base)).child(chip_label(k, format_um(um)));
+            bar.help(format!("{:.4} µm per pixel, from the {src}", p.mpp().unwrap_or(0.0)))
         }
-        None => chip(chip_label("uncalibrated", k)).help("The file gives no pixel size: lengths can't be measured"),
+        None => chip_label(k, "uncalibrated").help("The file gives no pixel size: lengths can't be measured"),
     };
-    let steps = preset_steps(p);
-    let room = p.view[0] as f32 - 2.0 * EDGE;
-    let readout = row().key("scale-row").items_center().gap(6.0).child(mag_chip);
-    let row_w = MAG_CHIP_W + 6.0 + bar_w;
-    let presets_w = steps.len() as f32 * PRESET_W + 8.0;
-    let layout = if seat.controls() { chip_layout(room, row_w, presets_w) } else { ChipLayout::NoPresets };
-    let corner = match layout {
-        ChipLayout::OneLine => readout.child(presets(k, i, p, now, steps)).child(bar),
-        ChipLayout::PresetsAbove => col().gap(6.0).child(presets(k, i, p, now, steps)).child(readout.child(bar)),
-        ChipLayout::NoPresets => readout.child(bar),
-    };
-    out.push(corner.key("scale").pin(Some(EDGE), None, None, Some(EDGE)));
+    let readout = chip(k, row().items_center().gap(8.0).child(mag).child(scale)).key("scale");
+    let steps = seat.steps.then(|| toolbar::strip(s, k, i, p)).flatten();
+    let corner = col().key("pane-foot").gap(8.0).items_start().children(steps).child(readout);
+    let place = if seat.raised { Foot::Above } else { foot(span(p), foot_width(p, seat.steps), seat.bar) };
+    out.push(match place {
+        Foot::Left => corner.pin(Some(EDGE), None, None, Some(EDGE)),
+        Foot::Right => corner.items_end().pin(None, None, Some(EDGE), Some(EDGE)),
+        Foot::Above => corner.pin(Some(EDGE), None, None, Some(EDGE + BAR_H + EDGE)),
+    });
     out
 }
 
-/// Widths the bottom-left readouts are planned with, generous for the small type they use.
-const MAG_CHIP_W: f32 = 52.0;
-const PRESET_W: f32 = 30.0;
-const BAR_LABEL_W: f32 = 76.0;
-const UNCALIBRATED_W: f32 = 104.0;
+/// The readout at its widest: its place is planned for that, so a zoom never moves it.
+const READOUT_W: f32 = SCALE_BAR_MAX as f32 + 124.0;
 
-/// How the magnification, presets and scale bar share a pane's foot.
-#[derive(Debug, PartialEq)]
-enum ChipLayout {
-    OneLine,
-    PresetsAbove,
-    NoPresets,
+/// The pane's left and right edges, across the window.
+fn span(p: &Pane) -> [f32; 2] {
+    [p.at[0] as f32, (p.at[0] + p.view[0]) as f32]
 }
 
-/// One line when everything fits `room`, else the presets on a line of their own above, else
-/// (a very narrow pane) no presets: keys 0–5 still reach them.
-fn chip_layout(room: f32, readout_w: f32, presets_w: f32) -> ChipLayout {
-    if readout_w + 6.0 + presets_w + 6.0 <= room {
-        ChipLayout::OneLine
-    } else if presets_w <= room {
-        ChipLayout::PresetsAbove
+/// Whether the tool bar leaves neither of the pane's corners free for its readout.
+pub fn behind_bar(p: &Pane, steps: bool, bar: [f32; 2]) -> bool {
+    foot(span(p), foot_width(p, steps), bar) == Foot::Above
+}
+
+/// What stands at the pane's foot, at its widest.
+fn foot_width(p: &Pane, steps: bool) -> f32 {
+    if steps { READOUT_W.max(toolbar::strip_width(p).unwrap_or(0.0)) } else { READOUT_W }
+}
+
+/// Where a pane's magnification and scale bar sit.
+#[derive(Debug, PartialEq)]
+enum Foot {
+    Left,
+    Right,
+    /// On the left, over the tool bar's line.
+    Above,
+}
+
+/// The pane's left corner, or its right one where the tool bar (`bar`, its edges) covers the
+/// left, or over the bar when it covers both. All across the window, in points.
+fn foot(pane: [f32; 2], width: f32, bar: [f32; 2]) -> Foot {
+    let clear = |x: f32| x + width + INSET_TO_BAR <= bar[0] || x - INSET_TO_BAR >= bar[1];
+    if clear(pane[0] + EDGE) {
+        Foot::Left
+    } else if clear(pane[1] - EDGE - width) {
+        Foot::Right
     } else {
-        ChipLayout::NoPresets
+        Foot::Above
     }
 }
 
-/// Fit and the objective steps a pathologist moves between, the one shown lit; on keys 0 and
-/// 1–5. Steps beyond the scan's objective are left out; with no objective, only Fit.
-fn presets(k: &Kit, i: usize, p: &Pane, now: Option<f64>, steps: Vec<Preset>) -> El {
-    let fitted = p.whole_slide_visible();
-    let items = steps.into_iter().map(|(label, mag, key)| {
-        let on = match mag {
-            None => fitted,
-            Some(m) => !fitted && now.is_some_and(|n| (n - m).abs() / m < 0.03),
-        };
-        let help = match mag {
-            None => format!("Fit the whole slide  {key}"),
-            Some(m) => format!("{}  {key}", format_mag(m)),
-        };
-        el().key(format!("preset-{label}"))
-            .role("button")
-            .label(help.clone())
-            .px(7.0)
-            .py(3.0)
-            .radius(4.0)
-            .fill(if on { chip_text().alpha(0.18) } else { rune::Color::TRANSPARENT })
-            .hover(chip_text().alpha(0.1))
-            .help(help)
-            .on_press(move |s: &mut App, tx: &mut Tx| {
-                if let Some(t) = s.tab_mut() {
-                    t.focus = i;
-                }
-                match mag {
-                    Some(m) => s.magnify_to(m),
-                    None => s.fit(),
-                }
-                s.refresh();
-                tx.instant();
-            })
-            .child(theme::tnum(text(label).font(if on { k.ty.small_medium } else { k.ty.small }).color(if on { chip_text() } else { chip_muted() })))
-    });
-    el().radius(6.0).fill(chip_fill()).px(3.0).py(1.0).child(row().items_center().gap(1.0).children(items))
-}
-
-/// A preset: its label, magnification (none for Fit) and key.
-type Preset = (String, Option<f64>, String);
-
-fn preset_steps(p: &Pane) -> Vec<Preset> {
-    let objective = p.objective();
-    std::iter::once(("Fit".to_string(), None, "0".to_string()))
-        .chain(MAG_KEYS.iter().enumerate().filter(|(_, m)| objective.is_some_and(|o| **m <= o * 1.001)).map(|(n, m)| (format_mag(*m).trim_end_matches('x').to_string(), Some(*m), (n + 1).to_string())))
-        .collect()
-}
-
+const INSET_TO_BAR: f32 = 8.0;
 
 /// The minimap (top right): the whole slide, the view's rectangle on it; press or drag to move.
 /// Not shown while the whole slide is in view: it would only repeat it.
@@ -145,22 +110,20 @@ pub fn minimap(s: &App, k: &Kit, i: usize, p: &Pane) -> Option<El> {
     if p.whole_slide_visible() {
         return None;
     }
-    let Some(Thumb::Ready(px)) = s.thumbs.get(&p.path) else { return None };
+    let Some(Thumb::Ready { whole: px, .. }) = s.thumbs.get(&p.path) else { return None };
     let [w, h] = minimap_size(size, p.view);
     let (w, h) = (w as f32, h as f32);
     let rect = el().key("mini-view").absolute(0.0, 0.0).live_rect(&p.mini).border(1.5, theme::accent(k)).radius(2.0).inert();
     Some(
-        el().key("minimap")
+        theme::float(k, 8.0, el()).fill(k.c.layer_03).key("minimap")
             .pin(None, Some(EDGE), Some(EDGE), None)
-            .size(w + 8.0, h + 8.0)
-            .padding(4.0)
-            .radius(8.0)
-            .fill(theme::chip_fill())
+            .size(w + 4.0, h + 4.0)
+            .padding(2.0)
             .help("Minimap: press or drag to move")
             .child(
                 el().size(w, h)
-                    .radius(3.0)
-                    .clip_rounded(3.0)
+                    .radius(6.0)
+                    .clip_rounded(6.0)
                     .pixels_fit(px, SurfaceFit::Fit)
                     .child(rect)
                     .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
@@ -186,7 +149,7 @@ pub fn building(s: &App, k: &Kit, p: &Pane) -> Option<El> {
             .key("building")
             .pin(Some(0.0), Some(EDGE), Some(0.0), None)
             .justify_center()
-            .child(chip(col().gap(5.0).items_center().child(chip_label(line, k)).child(el().w(160.0).h(3.0).radius(1.5).fill(chip_muted().alpha(0.25)).child(el().w(160.0 * f).h(3.0).radius(1.5).fill(theme::accent(k))))).help("Zoomed-out levels fill in as they're built; zoom in for full resolution now"))
+            .child(chip(k, col().gap(5.0).items_center().child(chip_label(k, line)).child(super::library::progress_bar(k, f, 160.0))).help("Zoomed-out levels fill in as they're built; zoom in for full resolution now"))
             .inert(),
     )
 }
@@ -208,7 +171,7 @@ pub fn ruler(k: &Kit, p: &Pane) -> Option<El> {
     let dot = |x: f64, y: f64| el().absolute(x as f32 - 4.0, y as f32 - 4.0).size(8.0, 8.0).radius(4.0).fill(accent).border(1.5, rune::Color::WHITE);
     let line = el().absolute(sa[0] as f32, sa[1] as f32 - 1.0).size(len.max(0.5), 2.0).origin(0.0, 0.5).rotate(angle).fill(accent).shadow(0.0, 2.0, rune::Color::BLACK.alpha(0.6));
     let mid = [(sa[0] + sb[0]) * 0.5, (sa[1] + sb[1]) * 0.5];
-    let tag = el().absolute(mid[0] as f32 + 10.0, mid[1] as f32 + 10.0).child(chip(chip_label(label, k)));
+    let tag = el().absolute(mid[0] as f32 + 10.0, mid[1] as f32 + 10.0).child(chip(k, chip_label(k, label)));
     Some(el().key("ruler").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert().child(line).child(dot(sa[0], sa[1])).child(dot(sb[0], sb[1])).child(tag))
 }
 
@@ -228,7 +191,7 @@ pub fn debug(s: &App, k: &Kit, p: &Pane) -> El {
     let mono = k.ty.mono;
     el().key("debug")
         .pin(Some(EDGE), Some(EDGE + 30.0), None, None)
-        .child(chip(col().gap(2.0).children(lines.into_iter().map(|l| text(l).font(mono).color(chip_text())))))
+        .child(chip(k, col().gap(2.0).children(lines.into_iter().map(|l| text(l).font(mono).color(k.c.text_base)))))
         .inert()
 }
 
@@ -266,16 +229,16 @@ pub fn cells(k: &Kit, p: &Pane) -> Option<El> {
         return None;
     }
     let line = match &cells.state {
-        State::Counting => row().items_center().gap(8.0).child(Spinner::new().size(12.0).color(chip_muted()).essential(true).build(k)).child(chip_label("Counting cells", k)),
-        State::Done(d) => row().items_center().gap(8.0).child(chip_label(d.tally.line(), k)).child(text("Research use only").font(k.ty.small).color(chip_muted())),
-        State::Failed(e) => row().child(chip_label(e.clone(), k)),
+        State::Counting => row().items_center().gap(8.0).child(Spinner::new().size(12.0).color(k.c.text_muted).essential(true).build(k)).child(chip_label(k, "Counting cells")),
+        State::Done(d) => row().items_center().gap(8.0).child(chip_label(k, d.tally.line())).child(text("Research use only").font(k.ty.small).color(k.c.text_muted)),
+        State::Failed(e) => row().child(chip_label(k, e.clone())),
     };
     let detail = match &cells.state {
         State::Done(d) => d.tally.detail(),
         _ => String::new(),
     };
     let (cx, cy) = chip_place([x, y, w, h], [vw, vh]);
-    let tag = chip(line).key("cells-chip").absolute(cx, cy);
+    let tag = chip(k, line).key("cells-chip").absolute(cx, cy);
     let tag = if detail.is_empty() { tag } else { tag.help(detail) };
     let frame = el().key("cells-box").absolute(x, y).size(w, h).border(1.5, theme::accent(k)).radius(2.0).inert();
     Some(el().key("cells").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(frame).child(tag))
@@ -289,9 +252,9 @@ fn chip_place([x, y, _, h]: [f32; 4], [vw, vh]: [f32; 2]) -> (f32, f32) {
     (x.clamp(EDGE, right), (y + h + 8.0).clamp(EDGE, foot))
 }
 
-/// The chip's width at most, and the room it leaves below: a line of readouts, or two.
+/// The chip's width at most, and its height with the room it leaves below for the tool bar.
 const CELLS_CHIP_W: f32 = 330.0;
-const CELLS_CHIP_FOOT: f32 = 84.0;
+const CELLS_CHIP_FOOT: f32 = EDGE + BAR_H + EDGE + 28.0;
 
 /// Marks and annotations, each in its colour: numbered points, boxes and lines with their labels.
 pub fn annotations(k: &Kit, p: &Pane, list: &[crate::annotations::Annotation]) -> Option<El> {
@@ -307,7 +270,7 @@ pub fn annotations(k: &Kit, p: &Pane, list: &[crate::annotations::Annotation]) -
     for a in list {
         let accent = rune::Color::srgb(a.rgb());
         let name = if a.label.is_empty() { a.id.to_string() } else { format!("{} · {}", a.id, a.label) };
-        let tag = |x: f64, y: f64| el().absolute(x as f32, y as f32).child(chip(row().items_center().gap(6.0).child(el().size(8.0, 8.0).radius(4.0).fill(accent)).child(chip_label(name.clone(), k))));
+        let tag = |x: f64, y: f64| el().absolute(x as f32, y as f32).child(chip(k, row().items_center().gap(6.0).child(el().size(8.0, 8.0).radius(4.0).fill(accent)).child(chip_label(k, name.clone()))));
         match a.kind {
             Kind::Point => {
                 let q = at(a.points[0]);
@@ -336,7 +299,7 @@ pub fn annotations(k: &Kit, p: &Pane, list: &[crate::annotations::Annotation]) -
                 let length = p.mpp().map_or_else(|| format!("{px:.0} px"), |m| format_um(px * m));
                 layer = layer
                     .child(el().absolute(q0[0] as f32, q0[1] as f32 - 1.0).size(len.max(0.5), 2.0).origin(0.0, 0.5).rotate(dy.atan2(dx) as f32).fill(accent))
-                    .child(tag((q0[0] + q1[0]) * 0.5 + 8.0, (q0[1] + q1[1]) * 0.5 + 8.0).child(chip(chip_label(length, k))));
+                    .child(tag((q0[0] + q1[0]) * 0.5 + 8.0, (q0[1] + q1[1]) * 0.5 + 8.0).child(chip(k, chip_label(k, length))));
             }
         }
     }
@@ -345,20 +308,27 @@ pub fn annotations(k: &Kit, p: &Pane, list: &[crate::annotations::Annotation]) -
 
 #[cfg(test)]
 mod tests {
-    use super::{ChipLayout, chip_layout, chip_place};
+    use super::{Foot, READOUT_W, chip_place, foot};
 
     #[test]
     fn a_counts_chip_stays_in_view() {
         assert_eq!(chip_place([200.0, 100.0, 300.0, 200.0], [1000.0, 800.0]), (200.0, 308.0));
         // A box past the view's foot and right edge.
-        assert_eq!(chip_place([900.0, 100.0, 300.0, 2000.0], [1000.0, 800.0]), (658.0, 716.0));
+        assert_eq!(chip_place([900.0, 100.0, 300.0, 2000.0], [1000.0, 800.0]), (658.0, 708.0));
         assert_eq!(chip_place([-500.0, -500.0, 100.0, 100.0], [200.0, 80.0]), (12.0, 12.0));
     }
 
     #[test]
-    fn readouts_stack_then_drop_presets_as_a_pane_narrows() {
-        assert_eq!(chip_layout(900.0, 250.0, 190.0), ChipLayout::OneLine);
-        assert_eq!(chip_layout(300.0, 250.0, 190.0), ChipLayout::PresetsAbove);
-        assert_eq!(chip_layout(150.0, 140.0, 190.0), ChipLayout::NoPresets);
+    fn the_readout_keeps_clear_of_the_tool_bar() {
+        // One pane, the bar at its middle.
+        assert_eq!(foot([200.0, 1400.0], READOUT_W, [620.0, 980.0]), Foot::Left);
+        // Two panes: the bar covers the right one's left corner.
+        assert_eq!(foot([200.0, 796.0], READOUT_W, [620.0, 980.0]), Foot::Left);
+        assert_eq!(foot([804.0, 1400.0], READOUT_W, [620.0, 980.0]), Foot::Right);
+        // What is wider than the room beside the bar stands over it.
+        assert_eq!(foot([200.0, 620.0], READOUT_W, [540.0, 700.0]), Foot::Left);
+        assert_eq!(foot([200.0, 620.0], 340.0, [540.0, 700.0]), Foot::Above);
+        // A pane wholly behind the bar.
+        assert_eq!(foot([620.0, 920.0], READOUT_W, [600.0, 960.0]), Foot::Above);
     }
 }

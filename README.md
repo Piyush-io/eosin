@@ -38,6 +38,11 @@ Checked against public labelled images that were not used for tuning (errors are
 - Thick, blurred or crowded tissue is counted less well.
 - The method is classical: it separates the dyes and finds the nuclei. It uses no trained model.
 
+## Settings and shortcuts
+
+Press **⌘,** for the settings: light or dark, the minimap, preparing slides ahead, updates, and
+the storage that prepared slides take. **?** opens the shortcuts. Click one to give it other keys.
+
 ## Updates
 
 Eosin updates itself on macOS.
@@ -50,7 +55,8 @@ Eosin updates itself on macOS.
   If you quit Eosin instead, the update installs as it closes.
 - The check is a plain download from GitHub Releases. Eosin sends nothing else.
   GitHub sees only what it sees for any download.
-- To turn updates off, start Eosin with `WSI_NO_UPDATE=1`.
+- To turn automatic checks off, open **Settings > General**. `WSI_NO_UPDATE=1` turns the
+  updater off completely.
 - A copy built with `scripts/install-mac.sh` does not update itself. Only the release DMG does.
 
 ## Build from source
@@ -98,9 +104,11 @@ Screenshots for an agent are allowed by the reader once per session.
 | `apps/desktop` | the viewer (`eosin-viewer`) |
 | `apps/cli` | `eosin`: control commands, agent setup and the MCP server |
 | `crates/agents` | what `eosin setup` installs, and the skill |
+| `crates/image` | a plain picture and its resampling |
 | `crates/slide` | OpenSlide access, tile pyramid cache |
 | `crates/render` | tile loading and display adjustments |
 | `crates/cells` | counts nuclei, and how many are positive |
+| `crates/cells-wasm` | the cell counter for the browser |
 | `crates/library` | cases and stains from folder and file names |
 | `crates/control` | the local control channel |
 | `crates/capture` | the viewing log (after Pathology-CoT) |
@@ -112,3 +120,4 @@ Screenshots for an agent are allowed by the reader once per session.
 MIT. Release builds include OpenSlide (LGPL-2.1) as a separate library, with its license.
 
 The name on the start screen is drawn from the font Covered By Your Grace by Kimberly Geswein (SIL Open Font License 1.1).
+The icons are OpenCode's (MIT, Anomaly) and Keyline Icons (MIT).

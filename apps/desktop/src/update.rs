@@ -13,6 +13,7 @@
 //! developer install whose bundle version isn't the binary's), or with `WSI_NO_UPDATE=1`.
 //! Updates are macOS-only for now; elsewhere `Updater` stays `Off`.
 
+use crate::prefs::Prefs;
 use rune::Tx;
 
 /// What the titlebar shows of the updater.
@@ -69,14 +70,20 @@ impl Updater {
 
     /// Starts the service, after the first frame. Does nothing when updates are off for this
     /// run (see the module's notes) or already started.
-    pub fn start(&mut self) {
+    pub fn start(&mut self, prefs: &Prefs) {
         let Some(waker) = self.waker.clone() else { return };
         if self.backend.running() || !allowed() {
             return;
         }
         if self.backend.start(waker) {
             self.status = Status::Idle;
+            self.follow(prefs);
         }
+    }
+
+    /// Does as the settings say: whether it checks by itself, and installs as Eosin quits.
+    pub fn follow(&mut self, prefs: &Prefs) {
+        self.backend.follow(prefs);
     }
 
     /// "Check for Updates…": checks now. Returns what to tell the reader when there's no
@@ -151,7 +158,7 @@ struct Polled {
 
 #[cfg(target_os = "macos")]
 mod backend {
-    use super::{Polled, Status};
+    use super::{Polled, Prefs, Status};
     use rune_update::config::UpdaterConfig;
     use rune_update::engine::UpdateEngine;
     use rune_update::feed::GitHubReleasesFeed;
@@ -215,6 +222,13 @@ mod backend {
             let make: rune_update::service::MakePlatform = Box::new(move || platform(make_config));
             self.service = Some(UpdaterService::start(&config, make, None, None, None, Some(waker)));
             true
+        }
+
+        pub(super) fn follow(&mut self, prefs: &Prefs) {
+            if let Some(svc) = &mut self.service {
+                svc.set_auto_check_enabled(prefs.check_updates);
+                svc.set_install_on_quit(prefs.install_on_quit);
+            }
         }
 
         pub(super) fn check(&mut self) {
@@ -361,7 +375,7 @@ mod backend {
 /// No updater off macOS yet: there's no release to update to.
 #[cfg(not(target_os = "macos"))]
 mod backend {
-    use super::Polled;
+    use super::{Polled, Prefs};
 
     pub(super) fn policy_allows() -> bool {
         false
@@ -377,6 +391,7 @@ mod backend {
         pub(super) fn start(&mut self, _waker: rune::Waker) -> bool {
             false
         }
+        pub(super) fn follow(&mut self, _: &Prefs) {}
         pub(super) fn check(&mut self) {}
         pub(super) fn install(&mut self) {}
         pub(super) fn focused(&mut self, _: bool) {}

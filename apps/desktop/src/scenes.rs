@@ -7,7 +7,7 @@
 //! own: a capture never reads or writes the user's.
 
 use crate::annotations::{Kind, Store};
-use crate::app::{App, Panel, Tool};
+use crate::app::{App, Panel, SettingsPage, Tool};
 use crate::copilot::Answer;
 use crate::observations::Said;
 use crate::pane::Start;
@@ -24,13 +24,21 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("first", |s| scene(s, first)),
     ("drop", |s| scene(s, drop)),
     ("fit", |s| scene(s, fit)),
+    ("x20", |s| scene(s, x20)),
     ("x40", |s| scene(s, x40)),
     ("cells", |s| scene(s, cells)),
     ("motic", |s| scene(s, motic)),
     ("compare", |s| scene(s, compare)),
     ("compare-x10", |s| scene(s, compare_x10)),
+    ("unlinked", |s| scene(s, unlinked)),
     ("consent", |s| scene(s, consent)),
+    ("loose", |s| scene(s, loose)),
+    ("settings", |s| scene(s, |s| settings(s, SettingsPage::General))),
+    ("appearance", |s| scene(s, |s| settings(s, SettingsPage::Appearance))),
+    ("about", |s| scene(s, |s| settings(s, SettingsPage::About))),
+    ("settings-search", |s| scene(s, settings_search)),
     ("keys", |s| scene(s, keys)),
+    ("keys-change", |s| scene(s, keys_change)),
     ("alone", |s| scene(s, alone)),
     ("info", |s| scene(s, info)),
     ("display", |s| scene(s, display)),
@@ -51,6 +59,8 @@ fn update(s: &mut App) {
 fn scene(s: &mut App, f: fn(&mut App)) {
     let dir = std::env::temp_dir().join(format!("wsi-scene-{}", std::process::id()));
     s.recent = crate::recent::Store::open(dir.join("recent.json"));
+    s.keymap = crate::keymap::Keymap::open(dir.join("keys.json"));
+    s.prefs = crate::prefs::Store::open(dir.join("settings.json"));
     s.annotations = Store::new(dir.join("annotations"));
     s.observations = crate::observations::Store::new(dir.join("observations"));
     s.layer = crate::layer::Layer::new(Some(dir.join("capture")));
@@ -131,6 +141,11 @@ fn drop(s: &mut App) {
     s.dropping = true;
 }
 
+/// The website's picture.
+fn x20(s: &mut App) {
+    open(s, &[&slide()], Start::Mag { mag: 20.0, at: at() });
+}
+
 fn fit(s: &mut App) {
     open(s, &[&slide()], Start::Fit);
 }
@@ -169,6 +184,12 @@ fn compare_x10(s: &mut App) {
     let stems = std::env::var("WSI_SCENE_COMPARE").unwrap_or_else(|_| "CMU-1,CMU-2,CMU-3".into());
     let stems: Vec<&str> = stems.split(',').map(str::trim).collect();
     open(s, &stems, Start::Mag { mag: 10.0, at: at() });
+}
+
+/// The compare slides each on its own: every pane has its magnifications.
+fn unlinked(s: &mut App) {
+    compare(s);
+    s.toggle_link();
 }
 
 /// An agent asked for a screenshot: the reader is asked first.
@@ -310,10 +331,39 @@ fn debug(s: &mut App) {
     s.show_debug = true;
 }
 
-/// The keyboard shortcuts sheet over a fitted slide.
-fn keys(s: &mut App) {
+/// The settings, over a fitted slide.
+fn settings(s: &mut App, page: SettingsPage) {
     fit(s);
-    s.show_keys = true;
+    s.show_page(page);
+}
+
+fn keys(s: &mut App) {
+    settings(s, SettingsPage::Shortcuts);
+}
+
+/// What a search finds, on every page.
+fn settings_search(s: &mut App) {
+    settings(s, SettingsPage::General);
+    s.settings_search = rune::TextEdit::new("slide");
+}
+
+/// A slide opened by itself, from no library.
+fn loose(s: &mut App) {
+    fit(s);
+    s.library = None;
+}
+
+/// Some shortcuts changed, and another waiting for keys that are already taken.
+fn keys_change(s: &mut App) {
+    use crate::keymap::{Command, Taken};
+    keys(s);
+    s.change_keys(|map| map.set(Command::CountCells, &["mod+shift+k".parse().expect("keys")]));
+    s.change_keys(|map| map.set(Command::Library, &["mod+j".parse().expect("keys")]));
+    s.change_keys(|map| map.set(Command::Link, &[]));
+    s.rebind(Command::NextSlide);
+    if let Some(r) = &mut s.rebinding {
+        r.refused = Some(("c".parse().expect("keys"), Taken::By(Command::Compare)));
+    }
 }
 
 /// ⌘\ over the info panel: the slide alone in the frame.

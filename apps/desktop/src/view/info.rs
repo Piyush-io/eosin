@@ -1,14 +1,15 @@
 //! The focused slide's facts, and its label and macro images.
 
+use super::{capitalise, panel::CONTENT_W};
 use crate::app::App;
 use crate::pane::{Pane, format_mag};
-use crate::theme::{self, INFO_W, INSET};
-use rune::{El, SurfaceFit, col, el, row, text};
+use crate::theme;
+use rune::{El, Pixels, SurfaceFit, col, el, row, text};
 use rune_kit::Kit;
 
 fn fact(k: &Kit, name: &str, value: String, help: Option<String>) -> El {
-    let c = &k.c;
-    let r = row().w_full().min_h(26.0).items_center().gap(10.0).child(text(name.to_string()).font(k.ty.small).color(c.text_faint).w(88.0)).child(theme::tnum(text(value).font(k.ty.small).color(c.text_base)).grow(1.0).min_w(0.0).wrap_anywhere());
+    let value = theme::tnum(text(value).font(k.ty.ui).color(k.c.text_base)).min_w(0.0).wrap_anywhere();
+    let r = row().w_full().min_h(28.0).items_center().justify_between().gap(16.0).child(text(name.to_string()).font(k.ty.ui).color(k.c.text_muted)).child(value);
     match help {
         Some(h) => r.help(h),
         None => r,
@@ -17,7 +18,6 @@ fn fact(k: &Kit, name: &str, value: String, help: Option<String>) -> El {
 
 /// The Info panel's content: the slide's facts, then its label and macro.
 pub fn body(s: &App, k: &Kit, p: &Pane) -> El {
-    let c = &k.c;
     let mut facts: Vec<El> = Vec::new();
     let entry = s.locate(&p.path).and_then(|at| s.entry(at));
     if let Some(e) = entry {
@@ -50,27 +50,22 @@ pub fn body(s: &App, k: &Kit, p: &Pane) -> El {
         };
         facts.push(fact(k, "Pyramid", pyramid, o.slide.cached().map(|cs| cs.cache_dir().display().to_string())));
         if let Ok(meta) = std::fs::metadata(&p.path) {
-            facts.push(fact(k, "File", format!("{:.2} GB", meta.len() as f64 / 1e9), Some(p.path.display().to_string())));
+            facts.push(fact(k, "File", super::library::human_bytes(meta.len()), Some(p.path.display().to_string())));
         }
     }
-    let images: Vec<El> = s
-        .associated
-        .get(&p.path)
-        .map(|imgs| {
-            imgs.iter()
-                .map(|(name, px)| {
-                    let (w, h) = px.size();
-                    let width = INFO_W - 2.0 * INSET - 24.0;
-                    let height = (width * h as f32 / w.max(1) as f32).min(320.0);
-                    col().gap(6.0).child(text(capitalise(name)).font(k.ty.small).color(c.text_faint)).child(el().w(width).h(height).radius(6.0).fill(theme::canvas(k.dark)).pixels_fit(px, SurfaceFit::Fit))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    col().w_full().gap(18.0).child(col().w_full().children(facts)).children(images)
+    let images = s.associated.get(&p.path).filter(|i| !i.is_empty()).map(|images| associated(k, images));
+    col().w_full().gap(20.0).child(col().w_full().children(facts)).children(images)
 }
 
-fn capitalise(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+/// The label and macro, each as wide as the panel's content: a label is there to be read.
+fn associated(k: &Kit, images: &[(String, Pixels)]) -> El {
+    const MAX_H: f32 = 320.0;
+    col().w_full().gap(16.0).children(images.iter().map(|(name, px)| {
+        let aspect = px.size().0 as f32 / px.size().1.max(1) as f32;
+        let w = CONTENT_W.min(MAX_H * aspect);
+        col()
+            .gap(6.0)
+            .child(text(capitalise(name)).font(k.ty.small).color(k.c.text_faint))
+            .child(el().size(w, w / aspect.max(0.01)).radius(6.0).clip_rounded(6.0).fill(theme::canvas(k.dark)).pixels_fit(px, SurfaceFit::Fit))
+    }))
 }

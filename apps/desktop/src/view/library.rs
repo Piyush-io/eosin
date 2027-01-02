@@ -1,21 +1,21 @@
 //! The library: the folder's cases down the side, the selected case's slides as cards. One
 //! press selects, a double press opens; ⌘-press picks slides to compare.
 
-use super::{open_dialog, shell};
+use super::{Columns, open_dialog, open_menu, rail};
 use crate::app::{App, Thumb};
+use crate::icons;
 use crate::pane::Start;
 use crate::recent::Recent;
-use crate::theme::{self, CARD_THUMB_H, CARD_W, CASES_W, INSET, TOOLBAR_H};
-use rune::{El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
+use crate::theme::{self, CARD_THUMB_H, CARD_W, INSET, ROW_H};
+use rune::{Color, El, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
-use rune_theme_opencode::icons as ic;
 use std::path::PathBuf;
 
-pub fn body(s: &App, k: &Kit) -> El {
+pub fn columns(s: &App, k: &Kit) -> Columns {
     if s.at_start() {
-        return shell(k, None, start(s, k), None);
+        return Columns { rail: None, leading: Vec::new(), actions: Vec::new(), main: start(s, k), panel: None };
     }
-    shell(k, Some(cases(s, k)), case_view(s, k), None)
+    Columns { rail: s.show_rail.then(|| cases(s, k)), leading: if s.show_rail { Vec::new() } else { vec![rail::toggle(s, k)] }, actions: Vec::new(), main: case_view(s, k), panel: None }
 }
 
 /// The app's name in marker lettering, 1365 × 750. The outlines are from the font Covered By Your
@@ -25,7 +25,7 @@ const WORDMARK_W: f32 = 180.0;
 const WORDMARK_H: f32 = 99.0;
 
 /// An icon is drawn on a square; the lettering fills the top of it, so the box is only that high.
-fn wordmark(k: &Kit) -> El {
+pub(super) fn wordmark(k: &Kit) -> El {
     el().size(WORDMARK_W, WORDMARK_H).role("img").label(crate::NAME).child(icon(&WORDMARK, WORDMARK_W).color(k.c.text_faint).absolute(0.0, 0.0))
 }
 
@@ -35,7 +35,7 @@ fn start(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let first = s.recent.items().is_empty();
     let line = s.library_error.clone().or_else(|| first.then(|| "Open a folder of slides, or a slide. Each subfolder is a case.".into()));
-    let cards = s.recent.items().iter().enumerate().map(|(i, r)| recent_card(s, k, i, r)).chain([open_card(k)]);
+    let cards = s.recent.items().iter().enumerate().map(|(i, r)| recent_card(s, k, i, r)).chain([open_card(s, k)]);
     let grid = row().key("recent-cards").flex_wrap().gap(START_GAP).children(cards);
     let columns = (s.recent.items().len() + 1).min(START_COLUMNS) as f32;
     let recent = col().key("recent").max_w(columns * (START_W + START_GAP) - START_GAP).gap(8.0).children((!first).then(|| recent_head(k))).child(grid);
@@ -46,12 +46,12 @@ fn start(s: &App, k: &Kit) -> El {
         .children(line.map(|l| text(l).font(k.ty.body).color(c.text_muted)))
         .child(recent);
     // Scrolls when the window is too low for it, and is centred when it isn't.
-    col().key("start").w_full().h_full().scroll(ScrollSpec::default()).child(col().w_full().min_h_frac(1.0).px(24.0).py(24.0).center().justify_center().child(content))
+    col().key("start").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(col().w_full().min_h_frac(1.0).px(24.0).py(24.0).center().justify_center().child(content))
 }
 
-const START_W: f32 = 168.0;
-const START_THUMB_H: f32 = 124.0;
-const START_GAP: f32 = 20.0;
+const START_W: f32 = 172.0 + 2.0 * CARD_PAD;
+const START_THUMB_H: f32 = 128.0;
+const START_GAP: f32 = 4.0;
 const START_COLUMNS: usize = 5;
 
 fn recent_head(k: &Kit) -> El {
@@ -62,7 +62,7 @@ fn recent_head(k: &Kit) -> El {
         .on_press(|s: &mut App, _: &mut Tx| s.recent.clear())
         .build(k)
         .key("recent-clear");
-    row().items_center().gap(8.0).child(text("Recent").font(k.ty.small_medium).color(k.c.text_faint)).child(clear)
+    row().w_full().pl(CARD_PAD + 4.0).pr(CARD_PAD).items_center().justify_between().child(text("Recent").font(k.ty.ui).color(k.c.text_muted)).child(clear)
 }
 
 /// One thing opened lately: its picture (each slide's, side by side), name and folder. A press
@@ -70,14 +70,14 @@ fn recent_head(k: &Kit) -> El {
 fn recent_card(s: &App, k: &Kit, i: usize, r: &Recent) -> El {
     let c = &k.c;
     let item = r.clone();
-    let blank = |ic: &'static rune::Icon| el().grow(1.0).h_full().center().justify_center().child(icon(ic, 22.0).color(c.icon_faint));
+    let blank = |glyph: &'static rune::Icon| el().grow(1.0).h_full().center().justify_center().child(icon(glyph, 22.0).color(c.icon_faint));
     let picture = row().w_full().h(START_THUMB_H).radius(8.0).clip_rounded(8.0).gap(2.0).fill(theme::canvas(k.dark));
     let picture = if r.is_folder() {
-        picture.child(blank(&ic::FOLDER))
+        picture.child(blank(&icons::FOLDER))
     } else {
         picture.children(r.paths().iter().map(|p| match s.thumbs.get(p) {
-            Some(Thumb::Ready(px)) => el().grow(1.0).min_w(0.0).h_full().pixels_fit(px, SurfaceFit::Fit),
-            _ => blank(&ic::PHOTO),
+            Some(Thumb::Ready { whole: px, .. }) => el().grow(1.0).min_w(0.0).h_full().pixels_fit(px, SurfaceFit::Fit),
+            _ => blank(&icons::SLIDE),
         }))
     };
     start_card(k, format!("recent-{i}"), picture, r.title(), r.folder_name())
@@ -87,20 +87,19 @@ fn recent_card(s: &App, k: &Kit, i: usize, r: &Recent) -> El {
 }
 
 /// Opens something else, beside the recent ones: a press asks what, or it's dropped here.
-fn open_card(k: &Kit) -> El {
+fn open_card(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let target = col()
         .w_full()
         .h(START_THUMB_H)
         .radius(8.0)
-        .border(1.0, c.border_base)
-        .border_dash(4.0, 4.0)
+        .fill(theme::canvas(k.dark))
         .center()
         .justify_center()
         .gap(8.0)
-        .child(icon(&ic::DOWNLOAD, 18.0).color(c.icon_muted))
-        .child(text("Drop slides here").font(k.ty.small_medium).color(c.text_muted));
-    start_card(k, "open-card".into(), target, "Open…".into(), "⌘O".into())
+        .child(icon(&icons::DROP, 20.0).color(c.icon_muted))
+        .child(text("Drop slides here").font(k.ty.ui).color(c.text_muted));
+    start_card(k, "open-card".into(), target, "Open…".into(), s.keymap.label(crate::keymap::Command::Open))
         .label("Open a folder or slides")
         .on_press(|_: &mut App, tx: &mut Tx| open_dialog(tx))
 }
@@ -111,63 +110,39 @@ fn start_card(k: &Kit, key: String, picture: El, title: String, sub: String) -> 
         .key(key)
         .role("button")
         .w(START_W)
+        .padding(CARD_PAD)
         .gap(8.0)
-        .radius(8.0)
+        .radius(10.0)
         .hover(c.hover)
         .child(picture)
-        .child(col().w_full().px(2.0).pb(4.0).gap(1.0).child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate()).child(text(sub).font(k.ty.small).color(c.text_faint).truncate()))
+        .child(col().w_full().px(4.0).pb(2.0).gap(1.0).child(text(title).font(k.ty.ui_medium).color(c.text_base).truncate()).child(text(sub).font(k.ty.small).color(c.text_faint).truncate()))
 }
 
-/// The case list, down the frame's side.
+/// The case list, down the left.
 fn cases(s: &App, k: &Kit) -> El {
     let c = &k.c;
     let lib = s.library.as_ref().expect("a library");
     let rows = lib.cases.iter().enumerate().map(|(i, case)| {
         let on = i == s.sel.0;
         let building = case.slides.iter().any(|e| s.build_fraction(&e.path).is_some());
-        row()
+        rail::entry(k, on)
             .key(format!("case-{i}"))
-            .role("button")
-            .w_full()
-            .h(32.0)
-            .px(10.0)
-            .radius(6.0)
-            .items_center()
+            .h(ROW_H)
+            .px(8.0)
             .gap(8.0)
-            .fill(if on { c.layer_02 } else { rune::Color::TRANSPARENT })
-            .hover(c.hover)
             .on_press(move |s: &mut App| s.sel = (i, 0))
-            .child(text(case.name.clone()).font(if on { k.ty.ui_medium } else { k.ty.ui }).color(if on { c.text_base } else { c.text_muted }).truncate().grow(1.0).min_w(0.0))
+            .child(text(case.name.clone()).font(k.ty.ui).color(if on { c.text_base } else { c.text_muted }).truncate().grow(1.0).min_w(0.0))
             .children(building.then(|| el().size(6.0, 6.0).radius(3.0).fill(theme::accent(k)).help("Building pyramids")))
             .child(theme::tnum(text(case.slides.len().to_string()).font(k.ty.small).color(c.text_faint)))
     });
-    let root = lib.root.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-    col()
-        .key("cases")
-        .w(CASES_W)
-        .h_full()
-        .px(INSET)
-        .gap(2.0)
-        .child(row().h(TOOLBAR_H).px(10.0).items_center().child(text(root).font(k.ty.small_medium).color(c.text_faint).truncate()))
-        .child(col().key("cases-list").w_full().grow(1.0).min_h(0.0).gap(2.0).scroll(ScrollSpec::default()).children(rows))
-        .children(cache_line(s, k))
+    let head = rail::Head {
+        title: lib.root.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+        menu: Some(rail::Menu { key: ROOT_MENU, help: "Open another folder or slides", open: |s, tx| open_menu(s, tx, ROOT_MENU) }),
+    };
+    rail::column(s, k, head, rows)
 }
 
-/// The pyramid cache's size against its budget, at the foot of the case list; once housekeeping
-/// has looked, and only when there is a cache.
-fn cache_line(s: &App, k: &Kit) -> Option<El> {
-    let (sum, _) = s.disk_cache.as_ref()?;
-    if sum.entries == 0 {
-        return None;
-    }
-    let line = format!("Cache {} of {}", wsi_slide::cache::show_size(sum.bytes), wsi_slide::cache::show_size(sum.budget));
-    let help = format!(
-        "Zoomed-out views built for {} single-resolution scans. Views of slides that are gone, unused for {} days, or past the budget are removed. `eosin cache` shows and tidies them.",
-        sum.entries,
-        wsi_slide::cache::max_age().as_secs() / 86_400
-    );
-    Some(row().key("cache-line").h(TOOLBAR_H).px(10.0).items_center().child(theme::tnum(text(line).font(k.ty.small).color(k.c.text_faint)).truncate()).help(help))
-}
+const ROOT_MENU: &str = "root-menu";
 
 fn case_view(s: &App, k: &Kit) -> El {
     let c = &k.c;
@@ -190,8 +165,8 @@ fn case_view(s: &App, k: &Kit) -> El {
     let header = row()
         .key("case-head")
         .w_full()
-        .h(TOOLBAR_H)
-        .px(16.0)
+        .h(ROW_H)
+        .pl(CARD_PAD + 4.0)
         .items_center()
         .gap(10.0)
         .child(text(case.name.clone()).font(k.ty.ui_medium).color(c.text_base))
@@ -199,17 +174,26 @@ fn case_view(s: &App, k: &Kit) -> El {
         .child(el().grow(1.0))
         .children(compare);
     let cards = case.slides.iter().enumerate().map(|(i, e)| card(s, k, ci, i, e));
-    let grid = row().key(format!("cards-{ci}")).w_full().flex_wrap().gap(14.0).px(16.0).pt(4.0).pb(20.0).children(cards);
-    col().w_full().h_full().child(header).child(col().key("cards-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(grid))
+    let grid = row().key(format!("cards-{ci}")).w_full().flex_wrap().gap(12.0).pt(8.0).pb(20.0).children(cards);
+    col()
+        .key("case")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(INSET)
+        .child(header)
+        .child(col().key("cards-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(grid))
 }
+
+const CARD_PAD: f32 = 6.0;
 
 fn card(s: &App, k: &Kit, ci: usize, i: usize, e: &wsi_library::SlideEntry) -> El {
     let c = &k.c;
     let selected = s.sel == (ci, i);
     let picked = s.picked.contains(&e.path);
-    let thumb = el().key("thumb").w_full().h(CARD_THUMB_H).radius(6.0).fill(theme::canvas(k.dark));
+    let thumb = el().key("thumb").w_full().h(CARD_THUMB_H).radius(8.0).clip_rounded(8.0).fill(theme::canvas(k.dark));
     let thumb = match s.thumbs.get(&e.path) {
-        Some(Thumb::Ready(px)) => thumb.pixels_fit(px, SurfaceFit::Fit),
+        Some(Thumb::Ready { whole: px, .. }) => thumb.pixels_fit(px, SurfaceFit::Fit),
         Some(Thumb::Unbuilt) => thumb.child(preparing(k, s.build_fraction(&e.path), 120.0)),
         Some(Thumb::Failed(why)) => thumb.child(col().w_full().h_full().center().justify_center().px(12.0).child(text("Can't open").font(k.ty.small).color(c.text_faint)).help(why.clone())),
         _ => thumb,
@@ -217,18 +201,18 @@ fn card(s: &App, k: &Kit, ci: usize, i: usize, e: &wsi_library::SlideEntry) -> E
     let path = e.path.clone();
     let open = e.path.clone();
     let meta = [e.name.block.as_ref().map(|b| format!("Block {b}")), Some(human_bytes(e.bytes))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let ring = if selected || picked { theme::accent(k) } else { rune::Color::TRANSPARENT };
     col()
         .key(format!("card-{}", e.stem))
         .role("button")
         .label(format!("{} {}", e.name.label(), meta))
         .w(CARD_W)
-        .padding(6.0)
-        .gap(6.0)
+        .padding(CARD_PAD)
+        .gap(8.0)
         .radius(10.0)
-        .fill(if selected { c.layer_02 } else { c.layer_01 })
+        .fill(if selected { c.layer_02 } else { Color::TRANSPARENT })
         .hover(c.hover)
-        .border(if picked { 2.0 } else { 1.5 }, ring)
+        // Picked to compare.
+        .border(2.0, if picked { theme::accent(k) } else { Color::TRANSPARENT })
         .on_press(move |s: &mut App, tx: &mut Tx| {
             if tx.mods().cmd {
                 if let Some(at) = s.picked.iter().position(|p| *p == path) {
@@ -277,7 +261,7 @@ pub(crate) fn progress_bar(k: &Kit, f: f32, w: f32) -> El {
     el().w(w).h(3.0).radius(1.5).fill(k.c.layer_03).child(el().w(w * f.clamp(0.0, 1.0)).h(3.0).radius(1.5).fill(theme::accent(k)))
 }
 
-fn human_bytes(b: u64) -> String {
+pub(crate) fn human_bytes(b: u64) -> String {
     let gb = b as f64 / 1e9;
     if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", b as f64 / 1e6) }
 }
