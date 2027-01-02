@@ -1,7 +1,7 @@
 //! `eosin cache status | prune | clear`, and the same as MCP tools: the pyramid cache on disk
 //! (see `wsi_slide::cache`). Status and dry runs only read. Before removing anything, a running
 //! viewer is asked which entries it has open; when it is running but can't say, nothing is
-//! removed.
+//! removed. `held` names the entries this process has open itself (the MCP server's slides).
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -67,10 +67,11 @@ fn entry_json(e: &Entry, now: u64, protected: &HashSet<String>) -> Value {
 }
 
 /// `cache status`: every entry, its slide, size, last use and state. Reads only.
-pub fn status(root: &Path) -> Result<Value, String> {
+pub fn status(root: &Path, held: &HashSet<String>) -> Result<Value, String> {
     let entries = cache::scan(root).map_err(|e| format!("{}: {e}", root.display()))?;
     // Read only: a viewer that can't answer just leaves "open" unknown (false).
-    let open = protected(root).unwrap_or_default();
+    let mut open = protected(root).unwrap_or_default();
+    open.extend(held.iter().cloned());
     let budget = cache::budget(root);
     let sum = cache::summarize(&entries, budget);
     let now = cache::now();
@@ -140,18 +141,18 @@ fn slides_under(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// `cache prune`: removes what the policy picks (or, with `dry_run`, only says).
-pub fn prune(root: &Path, a: &PruneArgs) -> Result<Value, String> {
+pub fn prune(root: &Path, a: &PruneArgs, held: &HashSet<String>) -> Result<Value, String> {
     let entries = cache::scan(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let open = guard(root, a.dry_run)?;
+    let open = guard(root, a.dry_run, held)?;
     let policy = a.policy(root);
     let plan = cache::plan(&entries, &policy, cache::now(), &open);
     finish(root, &entries, &plan, a.dry_run, &open)
 }
 
 /// `cache clear [<slide>]`: every entry (or the slide's), except ones open in a viewer.
-pub fn clear(root: &Path, slide: Option<&Path>, dry_run: bool) -> Result<Value, String> {
+pub fn clear(root: &Path, slide: Option<&Path>, dry_run: bool, held: &HashSet<String>) -> Result<Value, String> {
     let entries = cache::scan(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let open = guard(root, dry_run)?;
+    let open = guard(root, dry_run, held)?;
     let plan = cache::plan_clear(&entries, slide, root, &open);
     if let Some(s) = slide
         && plan.is_empty()
@@ -164,10 +165,10 @@ pub fn clear(root: &Path, slide: Option<&Path>, dry_run: bool) -> Result<Value, 
 }
 
 /// The protected set, or a refusal; a dry run never refuses (it removes nothing).
-fn guard(root: &Path, dry_run: bool) -> Result<HashSet<String>, String> {
+fn guard(root: &Path, dry_run: bool, held: &HashSet<String>) -> Result<HashSet<String>, String> {
     match protected(root) {
-        Ok(p) => Ok(p),
-        Err(_) if dry_run => Ok(HashSet::new()),
+        Ok(p) => Ok(&p | held),
+        Err(_) if dry_run => Ok(held.clone()),
         Err(e) => Err(e),
     }
 }

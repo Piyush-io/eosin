@@ -25,5 +25,6 @@ Findings (marks, regions, observations, the Findings panel, A / B / K / N / O) a
 
 ## Agents
 
+- **The MCP server has a view of its own** (`apps/cli/src/desk.rs`) for when the app is closed. `eosin ctl` and `eosin open` still need the app, since each call is a process of its own.
 - **Screen captures ask once per session.** An agent's `screenshot` or `export` waits until the reader allows it; the answer isn't remembered across launches, and there is no way to take it back before quitting.
 - **Views an agent moves are tagged** (`"driver": "agent"` on `view` events) until the reader's next input, and the steps leave them out. Other readers of `steps-draft-2` logs may not know the tag yet and would count them.

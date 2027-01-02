@@ -5,6 +5,7 @@
 pub mod adjust;
 pub mod cache;
 pub mod export;
+pub mod link;
 pub mod loader;
 pub mod plan;
 pub mod tissue;

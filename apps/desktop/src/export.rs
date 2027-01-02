@@ -46,7 +46,7 @@ pub fn render_to(s: &App, job: ExportJob, path: PathBuf, reply: Option<Sender<Va
                 .map_err(|e| e.to_string())
                 .and_then(|mut img| {
                     job.adjust.apply(&mut img.data);
-                    wsi_render::export::write_png(&path, &img).map_err(|e| e.to_string())
+                    wsi_render::export::write_image(&path, &img).map_err(|e| e.to_string())
                 });
             if let Some(r) = &reply {
                 let _ = r.send(match &result {
@@ -84,7 +84,7 @@ pub fn screenshot(tx: &mut Tx, path: PathBuf, max_side: Option<u32>, id: u64) {
         Ok(frame) => {
             let _ = std::thread::Builder::new().name("wsi-screenshot".into()).spawn(move || {
                 let img = shrink(wsi_slide::RgbaImage { width: frame.width, height: frame.height, data: frame.rgba.to_vec() }, max_side);
-                let _ = reply.send(match wsi_render::export::write_png(&path, &img) {
+                let _ = reply.send(match wsi_render::export::write_image(&path, &img) {
                     Ok(()) => wsi_control::ok(serde_json::json!({ "path": path, "width": img.width, "height": img.height, "window_scale": frame.scale })),
                     Err(e) => wsi_control::err(e),
                 });

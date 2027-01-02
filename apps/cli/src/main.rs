@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-use wsi_render::export::write_png;
+use wsi_render::export::write_image;
 use wsi_slide::{BuildError, Slide, TileSource, default_cache_root};
 
 /// Inspect whole-slide images, render thumbnails and regions, and build the pyramid cache.
@@ -26,9 +26,9 @@ struct Cli {
 enum Command {
     /// Vendor, dimensions, levels, pixel size, objective, associated images and properties.
     Info(InfoArgs),
-    /// The whole slide as a PNG at most --size pixels on its longer side.
+    /// The whole slide as a PNG or JPEG (by --output's name) at most --size pixels on its longer side.
     Thumb(ThumbArgs),
-    /// A region of one pyramid level as a PNG.
+    /// A region of one pyramid level as a PNG or JPEG (by --output's name).
     Region(RegionArgs),
     /// Builds the pyramid cache for every slide in a folder (and its case subfolders) that needs one.
     BuildCache(BuildArgs),
@@ -57,8 +57,9 @@ enum Command {
     },
     /// Prints the skill: what an agent reads to use Eosin.
     Skill,
-    /// An MCP server on stdio whose tools drive the running viewer (open, zoom, pan, switch,
-    /// mark, annotate, measure, screenshot).
+    /// An MCP server on stdio with the viewer's tools (open, zoom, pan, switch, compare, measure,
+    /// count cells, screenshot). It drives the Eosin window when one is open, and works without
+    /// one when not.
     Mcp,
 }
 
@@ -183,6 +184,9 @@ fn parse_size(s: &str) -> Result<u64, String> {
 
 mod agent;
 mod cache_cmd;
+mod desk;
+mod mcp;
+mod reply;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -200,7 +204,7 @@ fn main() -> ExitCode {
             print!("{}", wsi_agents::SKILL);
             Ok(())
         }
-        Command::Mcp => agent::mcp(),
+        Command::Mcp => mcp::serve(cache),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -309,6 +313,8 @@ fn info(a: &InfoArgs, cache: &Path) -> Res {
 }
 
 fn cache_command(c: CacheCmd, root: &Path) -> Res {
+    // This command has no slide open itself.
+    let none = std::collections::HashSet::new();
     let print = |v: &serde_json::Value, json: bool, human: fn(&serde_json::Value)| {
         if json {
             println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
@@ -317,15 +323,15 @@ fn cache_command(c: CacheCmd, root: &Path) -> Res {
         }
     };
     match c {
-        CacheCmd::Status { json } => print(&cache_cmd::status(root)?, json, cache_cmd::print_status),
+        CacheCmd::Status { json } => print(&cache_cmd::status(root, &none)?, json, cache_cmd::print_status),
         CacheCmd::Prune { orphans, older_than, max_size, unmatched, dry_run, json } => {
             let a = cache_cmd::PruneArgs { orphans, older_than, max_size, unmatched, dry_run };
-            print(&cache_cmd::prune(root, &a)?, json, cache_cmd::print_prune);
+            print(&cache_cmd::prune(root, &a, &none)?, json, cache_cmd::print_prune);
         }
         CacheCmd::Adopt { folders, dry_run, json } => {
             print(&cache_cmd::adopt(root, &folders, dry_run)?, json, cache_cmd::print_adopt);
         }
-        CacheCmd::Clear { slide, dry_run, json } => print(&cache_cmd::clear(root, slide.as_deref(), dry_run)?, json, cache_cmd::print_prune),
+        CacheCmd::Clear { slide, dry_run, json } => print(&cache_cmd::clear(root, slide.as_deref(), dry_run, &none)?, json, cache_cmd::print_prune),
     }
     Ok(())
 }
@@ -352,7 +358,7 @@ fn thumb(a: &ThumbArgs, cache: &Path) -> Res {
     let slide = open(&a.slide, cache)?;
     ensure_built(&slide, a.build)?;
     let img = slide.thumbnail(a.size).map_err(|e| e.to_string())?.ok_or("the pyramid isn't built")?;
-    write_png(&a.output, &img).map_err(|e| format!("{}: {e}", a.output.display()))?;
+    write_image(&a.output, &img).map_err(|e| format!("{}: {e}", a.output.display()))?;
     eprintln!("{} x {} -> {}", img.width, img.height, a.output.display());
     Ok(())
 }
@@ -371,7 +377,7 @@ fn region(a: &RegionArgs, cache: &Path) -> Res {
     }
     let start = Instant::now();
     let img = slide.read_region(a.level, a.x, a.y, a.w, a.h).map_err(|e| e.to_string())?;
-    write_png(&a.output, &img).map_err(|e| format!("{}: {e}", a.output.display()))?;
+    write_image(&a.output, &img).map_err(|e| format!("{}: {e}", a.output.display()))?;
     eprintln!("{} x {} of level {} in {:.0} ms -> {}", img.width, img.height, a.level, start.elapsed().as_secs_f64() * 1e3, a.output.display());
     Ok(())
 }

@@ -44,8 +44,14 @@ pub fn render_view(source: &dyn TileSource, camera: Camera, width: u32, height: 
     Ok(out)
 }
 
+/// Writes `img` as `path`'s name asks: a JPEG for `.jpg` or `.jpeg`, else a PNG.
+pub fn write_image(path: &Path, img: &RgbaImage) -> std::io::Result<()> {
+    let jpeg = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
+    if jpeg { std::fs::write(path, wsi_slide::jpeg::encode(img).map_err(std::io::Error::other)?) } else { write_png(path, img) }
+}
+
 /// Writes `img` as an 8-bit RGBA PNG.
-pub fn write_png(path: &Path, img: &RgbaImage) -> std::io::Result<()> {
+fn write_png(path: &Path, img: &RgbaImage) -> std::io::Result<()> {
     let file = std::fs::File::create(path)?;
     let mut enc = png::Encoder::new(BufWriter::new(file), img.width, img.height);
     enc.set_color(png::ColorType::Rgba);

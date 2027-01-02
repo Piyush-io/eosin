@@ -102,6 +102,13 @@ pub fn zoom_for_magnification(mag: f64, scale: f64, objective: f64) -> f64 {
     mag / (objective * scale)
 }
 
+/// Device pixels a slide pixel spans at `zoom` (points a slide pixel) on a screen of `scale`,
+/// when that is more than one: the view is past the scan's own resolution.
+pub fn digital_zoom(zoom: f64, scale: f64) -> Option<f64> {
+    let k = zoom * scale;
+    (k > 1.0 + 1e-6).then_some(k)
+}
+
 /// The tiles of `level` covering slide rectangle `rect` (`[x0, y0, x1, y1]`, slide points),
 /// nearest `focus` (a slide point) first.
 pub fn tiles_covering(p: &Pyramid, level: u8, rect: [f64; 4], focus: [f64; 2]) -> Vec<TileCoord> {

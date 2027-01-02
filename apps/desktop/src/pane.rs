@@ -11,8 +11,11 @@ use rune::Live;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wsi_render::viewport::{level_for, magnification, zoom_for_magnification};
+use wsi_render::viewport::{digital_zoom, level_for, magnification, zoom_for_magnification};
 use wsi_render::{Camera, Plan};
+pub use wsi_count::format_um2;
+use wsi_render::link::FIT_MARGIN;
+pub use wsi_render::link::Facts;
 
 /// How a pane places its camera once it has a size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,14 +91,6 @@ pub struct Pane {
     pub cells: Option<Cells>,
     /// When the pane asked for its slide, while the open hasn't come back.
     pub opening: Option<Instant>,
-}
-
-/// What linking needs to know about a pane's slide.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Facts {
-    pub size: (u64, u64),
-    pub mpp: Option<f64>,
-    pub objective: Option<f64>,
 }
 
 /// An open still pending this long shows as `opening` in the agent's state.
@@ -186,7 +181,7 @@ impl Pane {
         let Some(size) = size else { return false };
         let objective = objective.unwrap_or(40.0);
         let mut cam = match self.start {
-            Start::Fit => Camera::fit(size, self.view, 0.94),
+            Start::Fit => Camera::fit(size, self.view, FIT_MARGIN),
             Start::Mag { mag, at } => Camera { center: [size.0 as f64 * at[0], size.1 as f64 * at[1]], zoom: zoom_for_magnification(mag, scale, objective) },
             Start::Point { mag, center } => Camera { center, zoom: zoom_for_magnification(mag, scale, objective) },
             Start::Camera(c) => c,
@@ -419,36 +414,6 @@ pub fn format_um(um: f64) -> String {
     }
 }
 
-/// An area given in µm², as pathology reports write it: mm² from 0.1 mm², else whole µm² with
-/// thousands grouped (`62,689 µm²`).
-pub fn format_um2(um2: f64) -> String {
-    let mm2 = um2 / 1e6;
-    if mm2 >= 0.1 {
-        return format!("{mm2:.2} mm²");
-    }
-    format!("{} µm²", grouped(um2.max(0.0).round() as u64))
-}
-
-/// A whole number with its thousands grouped: `62,689`.
-pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(d);
-    }
-    out
-}
-
-/// Device pixels a slide pixel spans at `zoom` (points a slide pixel) on a screen of `scale`,
-/// when that is more than one: the view is past the scan's own resolution.
-pub fn digital_zoom(zoom: f64, scale: f64) -> Option<f64> {
-    let k = zoom * scale;
-    (k > 1.0 + 1e-6).then_some(k)
-}
-
 /// A magnification as a microscope labels it: `40x`, `2.5x`, `0.6x`.
 pub fn format_mag(mag: f64) -> String {
     if mag >= 9.95 {
@@ -499,9 +464,6 @@ mod tests {
         assert_eq!(format_um(1500.0), "1.50 mm");
         assert_eq!(format_um(2000.0), "2 mm");
         assert_eq!(format_um(25000.0), "25 mm");
-        assert_eq!(format_um2(62_689.4), "62,689 µm²");
-        assert_eq!(format_um2(950.0), "950 µm²");
-        assert_eq!(format_um2(250_000.0), "0.25 mm²");
         assert_eq!(format_mag(40.0), "40x");
         assert_eq!(format_mag(2.5), "2.5x");
         assert_eq!(format_mag(5.0), "5x");

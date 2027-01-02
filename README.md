@@ -95,7 +95,11 @@ with `eosin ctl`. For any other MCP client, the server is `eosin mcp`:
 `claude mcp add eosin -- eosin mcp`, or
 `{ "mcpServers": { "eosin": { "command": "eosin", "args": ["mcp"] } } }`.
 
-Screenshots for an agent are allowed by the reader once per session.
+The MCP server works with Eosin closed: it opens, compares, measures and counts by itself.
+When the Eosin window is open, it drives that window instead, so you can watch.
+
+In the window, the reader allows an agent's screenshots once per session. With Eosin closed
+there is no window to ask in: an agent you gave the server to can see the slides it opens.
 
 ## Layout
 
@@ -108,6 +112,7 @@ Screenshots for an agent are allowed by the reader once per session.
 | `crates/slide` | OpenSlide access, tile pyramid cache |
 | `crates/render` | tile loading and display adjustments |
 | `crates/cells` | counts nuclei, and how many are positive |
+| `crates/count` | counts the cells in a box of an open slide |
 | `crates/cells-wasm` | the cell counter for the browser |
 | `crates/library` | cases and stains from folder and file names |
 | `crates/control` | the local control channel |

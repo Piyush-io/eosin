@@ -8,6 +8,9 @@ description: Open, view, compare and measure whole-slide pathology images (.svs,
 Eosin is a whole-slide image viewer. The `eosin` command drives the open window: the person
 sees every move you make. Everything runs on this machine.
 
+If you have Eosin's MCP tools (`open_slides`, `go_to`...), use those instead of the commands
+below: they need no window, and `image: true` returns the view in the same call.
+
 If `eosin` isn't found, use `/Applications/Eosin.app/Contents/MacOS/eosin`.
 
 ## Open
@@ -45,11 +48,11 @@ eosin ctl count_cells '{"from": [100, 100], "to": [2100, 2100]}'   # cells, and 
 
 ```sh
 eosin ctl wait                                   # until every tile is sharp
-eosin ctl export '{"path": "/tmp/view.png"}'     # the slide alone
-eosin ctl screenshot '{"path": "/tmp/win.png"}'  # the whole window
+eosin ctl export '{"path": "/tmp/view.jpg", "max_side": 1024}'   # the slide alone
+eosin ctl screenshot '{"path": "/tmp/win.jpg", "max_side": 1280}'  # the whole window
 ```
 
-Run `wait` first, or the image can be blurred. Then read the PNG. Eosin asks the person
+Run `wait` first, or the image can be blurred. Then read the image; `max_side` keeps it small. Eosin asks the person
 before the first image. If they say no, don't ask again: work from `state` and `measure`.
 
 ## Read a slide without the viewer

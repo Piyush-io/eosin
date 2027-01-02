@@ -1,6 +1,6 @@
 [package]
 name = "wsi-cli"
-version = "0.2.1"
+version = "0.2.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -17,6 +17,7 @@ wsi-slide = { workspace = true }
 wsi-library = { workspace = true }
 wsi-render = { workspace = true }
 wsi-control = { workspace = true }
+wsi-count = { workspace = true }
 clap = { version = "4", features = ["derive"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

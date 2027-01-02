@@ -30,7 +30,7 @@ case ":$PATH:" in *":$bin_dir:"*) ;; *) echo "note: $bin_dir is not on your PATH
 cat <<EOF
 
 Installed Eosin and $bin_dir/eosin.
-Give an agent the viewer's tools (it starts the viewer itself when it isn't open):
+Give an agent the viewer's tools (they work with the viewer closed too):
   Claude Code   claude mcp add eosin -- eosin mcp
   JSON config   { "mcpServers": { "eosin": { "command": "eosin", "args": ["mcp"] } } }
 EOF

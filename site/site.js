@@ -525,7 +525,7 @@
       ["$", "ln -sf /Applications/Eosin.app/Contents/MacOS/eosin ~/.local/bin/eosin"],
       ["c", "# Once: give your agent Eosin's tools"],
       ["$", "claude mcp add eosin -- eosin mcp"],
-      ["c", "# If Eosin is closed, the agent starts it (launch_viewer)"],
+      ["c", "# It works with Eosin closed. Open it to watch."],
       ["", ""],
       ["c", "# Or drive it yourself from a script"],
       ["$", `eosin ctl open '{"paths": ["Case 07/HE.svs"]}'`],

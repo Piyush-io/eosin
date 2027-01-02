@@ -10,26 +10,7 @@
 //! These work on a tab's panes and are handed each pane's [`Facts`], so they run without slides.
 
 use crate::pane::{Facts, Pane};
-use wsi_render::Camera;
-
-/// Pane fit margin, as [`Pane::fit`] uses.
-const FIT_MARGIN: f64 = 0.94;
-
-/// The zoom a slide described by `to` needs to show what a slide described by `from` shows at
-/// `zoom`: the same microns a point where both are calibrated, else the same magnification
-/// where both objectives are known; none otherwise.
-pub fn matched_zoom(zoom: f64, from: &Facts, to: &Facts) -> Option<f64> {
-    match (from.mpp, to.mpp, from.objective, to.objective) {
-        (Some(a), Some(b), _, _) => Some(zoom * b / a),
-        (_, _, Some(a), Some(b)) => Some(zoom * a / b),
-        _ => None,
-    }
-}
-
-/// The zoom a linked pane takes to follow `matched`: never below its own whole-slide view.
-fn follow(matched: f64, size: (u64, u64), view: [f64; 2]) -> f64 {
-    matched.max(Camera::fit(size, view, FIT_MARGIN).zoom)
-}
+use wsi_render::link::{follow, matched_zoom};
 
 /// Zooms pane `i` by `factor` about `anchor` (its view points); with `linked`, the others follow
 /// it, each about the same point of its own view.
@@ -80,9 +61,11 @@ pub fn fit(panes: &mut [Pane], scale: f64, facts: impl Fn(&Pane) -> Option<Facts
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pane::{Start, digital_zoom};
+    use crate::pane::Start;
     use std::path::PathBuf;
-    use wsi_render::viewport::MAX_OVERZOOM;
+    use wsi_render::Camera;
+    use wsi_render::link::FIT_MARGIN;
+    use wsi_render::viewport::{MAX_OVERZOOM, digital_zoom};
 
     const SCALE: f64 = 2.0;
     const MID: [f64; 2] = [320.0, 350.0];

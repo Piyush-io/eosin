@@ -74,7 +74,7 @@ fn is_capture(req: &Value) -> bool {
 
 fn refuse(cmd: &Command) {
     // The agent may have hung up: nothing to tell.
-    let _ = cmd.reply.send(json!({ "ok": false, "error": "the reader didn't allow screen captures for this session" }));
+    let _ = cmd.reply.send(json!({ "ok": false, "refused": true, "error": "the reader didn't allow screen captures for this session" }));
 }
 
 #[cfg(test)]

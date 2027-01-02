@@ -1,0 +1,13 @@
+[package]
+name = "wsi-count"
+version = "0.2.2"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Counts the cells in a box of an open slide, with their outlines. No UI."
+
+[dependencies]
+wsi-cells.workspace = true
+wsi-render.workspace = true
+wsi-slide.workspace = true
+serde_json.workspace = true

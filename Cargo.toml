@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/places", "crates/agents", "crates/image", "crates/slide", "crates/render", "crates/cells", "crates/cells-wasm", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
+members = ["crates/places", "crates/agents", "crates/image", "crates/slide", "crates/render", "crates/cells", "crates/cells-wasm", "crates/count", "crates/library", "crates/control", "crates/capture", "apps/cli", "apps/desktop"]
 exclude = [".vendor-ref"]
 
 [workspace.package]
@@ -16,6 +16,7 @@ wsi-image = { path = "crates/image" }
 wsi-slide = { path = "crates/slide" }
 wsi-render = { path = "crates/render" }
 wsi-cells = { path = "crates/cells" }
+wsi-count = { path = "crates/count" }
 wsi-library = { path = "crates/library" }
 wsi-control = { path = "crates/control" }
 wsi-capture = { path = "crates/capture" }
